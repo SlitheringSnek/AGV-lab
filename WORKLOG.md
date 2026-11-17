@@ -329,10 +329,6 @@ At 14:49 the PC's `~/ros/setup.bash` was overwritten with a robot log (probably 
 file in the editor), so new PC terminals had no ROS settings. Restored (same as the robot's file, but
 `ZENOH_CONFIG_OVERRIDE` stays commented out: the PC runs its own router connected to the lab).
 
-### Open items
-1. Crossroads with `control_line` (`mode` left/right/center), NFC tags.
-3. Later tasks: `control_point.py` (world frame), path planning (`planning.py`), localisation.
-
 ### 10. Ground truth from the lab camera, calibration tool
 The camera system `ams_vision` publishes the real pose of every robot on `/tf`:
 `world → marker_13 → klemen/marker → klemen/base`. `klemen/base` is the **rear axle** (`base → front` =
@@ -406,8 +402,32 @@ Not valid when reversing (cart slides sideways).
 `vaje-pdf/` (lab PDFs) added to the repo. `AMS__P_.pdf` is 50.7 MB: GitHub warns above 50 MB but
 accepts up to 100 MB. Keep the repo private (course material).
 
-### Open items
-1. Record 1–3 m with the camera (figure eight, straight + left + right curves), apply the suggested
-   parameters, verify on a second recording, then change the defaults in `agv.py`.
-2. Ask the lab assistant about tag 584185199377 (not in `MTAG`).
-3. Next task: path planning (`planning.py`).
+### 12. Camera report of the real end position
+`odom_calib.py analyse` now also prints where the **pivot** really ended up in the robot's start frame
+(camera vs odometry). Run 3: camera +19.8 / −33.6 cm, odometry +19.5 / −33.3 cm (0.4 cm apart).
+Use it to measure the controllers instead of a tape measure (record while the controller drives).
+
+### Status at the end of the day
+
+| Item | State |
+|---|---|
+| Odometry | **calibrated against the camera**: < 3 cm over 1.8 m (forward driving) |
+| Point control (`control_point_odom`) | works, stops 2 cm before the goal, no circling |
+| Pose control (`phi_ref`, intermediate point) | works, cart heading ~1°, body ~10° short (r = 0.30) |
+| Sequence of points (`points`) | works (left/right zigzag) |
+| Line following, plain + crossroads left/right | works |
+| NFC tags | work; tag 584185199377 not in `MTAG` |
+| Networking (Zenoh) | robot connected to the lab router |
+
+All point/pose runs on the robot were done **before** the cart-zero fix (4660 → 4705); they were
+measured by odometry and tape only.
+
+### Open items / next session
+1. Re-run the point / pose / zigzag tests with the camera recording (`goal1..3.csv`) to get real end
+   positions with the calibrated odometry:
+   point `x_ref 0.32 y_ref -0.10` (expect +20 / −10 cm), pose `0.5 0.3 90°` (+38 / +30 cm, body 90°),
+   points `[0.42, 0.15, 0.72, -0.15]` (+60 / −15 cm).
+2. Ask the lab assistant about tag 584185199377 (not in `MTAG`, comment says "alternative tag" of 16).
+3. Next task: path planning (`planning.py`: `find_path`, `generate_actions`); `control_line` already
+   listens to `path_actions`.
+4. Optional: `ticks_per_m` ≈ 112 000 (all three camera runs slightly short, < 1 %).
