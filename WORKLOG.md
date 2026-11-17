@@ -376,8 +376,17 @@ New tool `tools/odom_calib.py` (run on the PC):
 - The tool now asks the running agv for its parameters at the start of a recording
   (`<csv>.meta.json`) and computes the suggestion relative to them; for old recordings pass the
   offset used: `analyse run2.csv 4731`.
-- **Status:** cart-angle zero ≈ **4700–4730** instead of 4660 (≈ 2–3°). To confirm: one more forward-only
-  recording with `heading_offset:=4705`; expect only a few cm error with the "current" parameters.
+- User confirmed run 2 was started with `heading_offset:=4731` (saved in `tools/run2.meta.json`).
+
+  | | D fixed (0.1207) | free fit |
+  |---|---|---|
+  | run 1 (agv used 4660) | 4731 | 4705 |
+  | run 2 (agv used 4731) | 4702 | 4704 |
+
+  → **default `heading_offset` in `agv.py` changed 4660 → 4705.** Distance (`ticks_per_m` 111 200)
+  and D (0.1207) unchanged.
+- **To confirm:** run 3 with the new default (no parameter), forward driving only; the "current
+  parameters" line should show only a few cm of error.
 
 ### 11. Repo
 `vaje-pdf/` (lab PDFs) added to the repo. `AMS__P_.pdf` is 50.7 MB: GitHub warns above 50 MB but

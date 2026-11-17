@@ -32,7 +32,7 @@ from math import atan2, sin, cos, pi, degrees
 
 NS = 'klemen'
 TICKS_PER_M = 111200.0
-HEADING_OFFSET = 4660
+HEADING_OFFSET = 4705   # default in agv.py (used when a recording has no .meta.json)
 HEADING_TICKS_PER_RAD = 8192.0 / (2.0 * pi)
 D0 = 0.1207
 

@@ -155,7 +155,9 @@ def main():
             # angle is measured directly by the heading encoder.
             # Heading-encoder value when the front cart is straight.
             # The encoder wraps every 8192 ticks (one turn); wrap_to_pi() handles that.
-            param_heading_offset = node.declare_parameter('heading_offset', 4660).value
+            # 4660 (straightened by eye, 2026-11-03) was ~2-3 deg off. Calibrated against the lab camera
+            # (tools/odom_calib.py, 2026-11-17): run1 -> 4731/4705, run2 -> 4702/4704 (D fixed / free fit).
+            param_heading_offset = node.declare_parameter('heading_offset', 4705).value
             # Sign of the cart angle: gamma must be POSITIVE when the cart turns counter-clockwise
             # (seen from above), i.e. the direction teleop 'j' (angular.z > 0) turns it.
             # Measured 2026-11-17: teleop 'j' (w > 0) turned the cart and H went DOWN
