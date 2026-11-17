@@ -28,7 +28,7 @@ import csv
 import json
 import os
 import time
-from math import atan2, sin, cos, pi, degrees
+from math import atan2, sin, cos, pi, degrees, hypot
 
 NS = 'klemen'
 TICKS_PER_M = 111200.0
@@ -205,6 +205,20 @@ def analyse(path, offset_used=None):
     length = float(np.sum(np.hypot(np.diff(data['cam_x'][::10]), np.diff(data['cam_y'][::10]))))
     print(f'\n=== {path}: {n} samples, {data["t"][-1]-data["t"][0]:.1f} s, '
           f'camera path length {length:.2f} m, cart travelled {data["fd"][-1]-data["fd"][0]:.2f} m')
+    # Where did the PIVOT (swivel joint, the point the controllers steer) really end up? Expressed in
+    # the robot's start frame (x forward, y left of the start pose), from the camera and from odometry.
+    def end_in_start_frame(px, py, pphi):
+        jx = px + D0 * np.cos(pphi)
+        jy = py + D0 * np.sin(pphi)
+        dx, dy = jx[-1] - jx[0], jy[-1] - jy[0]
+        c, s_ = cos(pphi[0]), sin(pphi[0])
+        return dx * c + dy * s_, -dx * s_ + dy * c, degrees(wrap(pphi[-1] - pphi[0]))
+    cf, cl, ch = end_in_start_frame(data['cam_x'], data['cam_y'], data['cam_phi'])
+    of, ol, oh = end_in_start_frame(data['odom_x'], data['odom_y'], data['odom_phi'])
+    print(f'Pivot moved (start frame): camera  {cf*100:+6.1f} cm forward, {cl*100:+6.1f} cm left, '
+          f'body turned {ch:+6.1f}°')
+    print(f'                           odometry {of*100:+6.1f} cm forward, {ol*100:+6.1f} cm left, '
+          f'body turned {oh:+6.1f}°   (difference {hypot(cf-of, cl-ol)*100:.1f} cm)')
     if length < 0.3:
         print('Path too short for a calibration (drive at least 1 m).')
     # Sanity check: between two samples (20 ms) neither fd nor the odometry can jump by centimetres.
