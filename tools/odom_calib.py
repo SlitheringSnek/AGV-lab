@@ -82,6 +82,10 @@ def record(path):
         rows.append([now, ox, oy, ophi, line['gamma'], line['fd'], cx, cy, cphi])
         if now - status['last_print'] > 1.0:
             status['last_print'] = now
+            npub = node.count_publishers(f'/{NS}/odom')
+            if npub > 1:
+                print(f'!!! {npub} nodes publish /{NS}/odom - more than one agv is running. '
+                      'Stop all of them, start ONE agv and record again.')
             print(f'{len(rows):5d} samples | odom x={ox:+.3f} y={oy:+.3f} | camera x={cx:.3f} y={cy:.3f} '
                   f'phi={degrees(cphi):+6.1f} | fd={line["fd"]:.3f} | camera missing: {status["cam_missing"]}')
 
@@ -149,6 +153,14 @@ def analyse(path):
           f'camera path length {length:.2f} m, cart travelled {data["fd"][-1]-data["fd"][0]:.2f} m')
     if length < 0.3:
         print('Path too short for a calibration (drive at least 1 m).')
+    # Sanity check: fd must never decrease noticeably and odometry must not jump. Both happen when
+    # agv was restarted during the recording or two agv nodes were running at the same time.
+    back = int(np.sum(np.diff(data['fd']) < -0.005))
+    jumps = int(np.sum(np.hypot(np.diff(data['odom_x']), np.diff(data['odom_y'])) > 0.05))
+    if back or jumps:
+        print(f'!!! INVALID RECORDING: cart distance went backwards {back}x, odometry jumped {jumps}x.\n'
+              '    agv was restarted during the recording, or two agv nodes were running.\n'
+              '    The numbers below are meaningless - record again with exactly ONE agv.')
 
     def report(name, est):
         dp, dh = errors(data, est)

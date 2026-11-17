@@ -359,6 +359,11 @@ New tool `tools/odom_calib.py` (run on the PC):
   First attempt by pushing the robot by hand recorded 0 samples (`agv` was not running); pushing is
   not suitable anyway (powered motors make the wheels skid).
   **To do:** verify `heading_offset:=4731` on a second, different run before changing the default.
+- **`tools/run2.csv` is INVALID:** two `agv` nodes were running at the same time (the old one was still
+  running in another terminal). Signs: odometry moved 0.78 m while `fd` stayed 0, `fd` went backwards
+  714×, odometry jumped back to (0, 0, 0). Two agv processes also share the serial port, so the robot
+  itself behaves erratically. The tool now warns during recording if more than one node publishes
+  `/klemen/odom` and rejects recordings where `fd` goes backwards or odometry jumps.
 
 ### 11. Repo
 `vaje-pdf/` (lab PDFs) added to the repo. `AMS__P_.pdf` is 50.7 MB: GitHub warns above 50 MB but
