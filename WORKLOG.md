@@ -332,3 +332,25 @@ file in the editor), so new PC terminals had no ROS settings. Restored (same as 
 ### Open items
 1. Crossroads with `control_line` (`mode` left/right/center), NFC tags.
 3. Later tasks: `control_point.py` (world frame), path planning (`planning.py`), localisation.
+
+### 10. Ground truth from the lab camera, calibration tool
+The camera system `ams_vision` publishes the real pose of every robot on `/tf`:
+`world → marker_13 → klemen/marker → klemen/base`. `klemen/base` is the **rear axle** (`base → front` =
+0.121 m = our D), i.e. the same point as our odometry `(x, y, phi)`.
+New tool `tools/odom_calib.py` (run on the PC):
+- `record run1.csv`: records odom, line (`fd`, `gamma`) and the camera pose while driving; Ctrl+C →
+- `analyse run1.csv`: re-integrates the odometry with a distance scale `s`, cart-angle zero `delta`
+  and `D`, fits them to the camera path (least squares), prints errors before/after, suggests
+  `ticks_per_m` / `heading_offset` / `joint_dist`, saves a plot `run1.png`.
+- Validated on synthetic data: recovers an injected +5 % distance error (fit 1.048) and +3° cart
+  zero (fit +3.02°), error 160 cm → < 1 cm. **Not run on real data yet.**
+
+### 11. Repo
+`vaje-pdf/` (lab PDFs) added to the repo. `AMS__P_.pdf` is 50.7 MB: GitHub warns above 50 MB but
+accepts up to 100 MB. Keep the repo private (course material).
+
+### Open items
+1. Record 1–3 m with the camera (figure eight, straight + left + right curves), apply the suggested
+   parameters, verify on a second recording, then change the defaults in `agv.py`.
+2. Ask the lab assistant about tag 584185199377 (not in `MTAG`).
+3. Next task: path planning (`planning.py`).
