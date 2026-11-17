@@ -9,19 +9,24 @@ RECORD (on the PC, while agv runs on the robot and you drive with teleop/control
     source ~/ros/setup.bash
     python3 odom_calib.py record run1.csv          # Ctrl+C to stop -> analysis runs automatically
 ANALYSE an existing recording again:
-    python3 odom_calib.py analyse run1.csv
+    python3 odom_calib.py analyse run1.csv [heading_offset_used]
+At the start of a recording the tool asks the running agv for its ticks_per_m / heading_offset /
+joint_dist and saves them to <csv>.meta.json; the analysis uses them. For old recordings without
+that file, pass the heading_offset agv was started with (default 4660).
+Only forward driving is used for the fit (reversing pushes the cart sideways, model invalid).
 
 The analysis re-integrates the odometry from the recorded cart distance (line.distance) and cart
 angle (line.heading) with corrected parameters and fits them to the camera trajectory:
     s      scale of the travelled distance  -> new ticks_per_m = ticks_per_m / s
-    delta  zero offset of the cart angle    -> new heading_offset = heading_offset + delta*8192/(2*pi)
-                                               (valid for heading_sign = -1, the default in agv.py)
+    delta  zero offset of the cart angle    -> new heading_offset = heading_offset - sign*delta*8192/(2*pi)
     D      rear axle -> swivel joint        -> new joint_dist
 It prints the errors before/after and saves a plot <csv>.png.
 Drive a mix of straight lines and LEFT and RIGHT curves (a figure eight is ideal), 1-3 m in total.
 '''
 import sys
 import csv
+import json
+import os
 import time
 from math import atan2, sin, cos, pi, degrees
 
@@ -35,6 +40,29 @@ D0 = 0.1207
 
 def wrap(a):
     return (a + pi) % (2.0 * pi) - pi
+
+
+
+def get_agv_params(node, timeout=3.0):
+    '''Ask the running agv node for the odometry parameters it uses.'''
+    import rclpy
+    from rcl_interfaces.srv import GetParameters
+    from rcl_interfaces.msg import ParameterType
+    names = ['ticks_per_m', 'heading_offset', 'heading_sign', 'joint_dist']
+    cli = node.create_client(GetParameters, f'/{NS}/agv/get_parameters')
+    if not cli.wait_for_service(timeout_sec=timeout):
+        return None
+    fut = cli.call_async(GetParameters.Request(names=names))
+    rclpy.spin_until_future_complete(node, fut, timeout_sec=timeout)
+    if not fut.done() or fut.result() is None:
+        return None
+    out = {}
+    for name, v in zip(names, fut.result().values):
+        if v.type == ParameterType.PARAMETER_DOUBLE:
+            out[name] = v.double_value
+        elif v.type == ParameterType.PARAMETER_INTEGER:
+            out[name] = v.integer_value
+    return out
 
 
 
@@ -89,6 +117,17 @@ def record(path):
             print(f'{len(rows):5d} samples | odom x={ox:+.3f} y={oy:+.3f} | camera x={cx:.3f} y={cy:.3f} '
                   f'phi={degrees(cphi):+6.1f} | fd={line["fd"]:.3f} | camera missing: {status["cam_missing"]}')
 
+    params = get_agv_params(node)
+    if params:
+        print(f'agv runs with: {params}')
+        with open(path.rsplit('.', 1)[0] + '.meta.json', 'w') as f:
+            json.dump(params, f)
+    else:
+        print(f'!!! Could not read the parameters of /{NS}/agv - is agv running? '
+              '(the analysis will assume the defaults)')
+    if node.count_publishers(f'/{NS}/odom') > 1:
+        print(f'!!! More than one node publishes /{NS}/odom - stop all agv nodes and start ONE.')
+
     node.create_subscription(LineStamped, f'/{NS}/line', handle_line, qos)
     node.create_subscription(Odometry, f'/{NS}/odom', handle_odom, qos)
     print(f'Recording to {path}. Drive the robot (straight + left and right curves). Ctrl+C to stop.')
@@ -139,9 +178,24 @@ def errors(data, est):
 
 
 
-def analyse(path):
+def analyse(path, offset_used=None):
     import numpy as np
     from scipy.optimize import least_squares
+
+    # Parameters agv used during the recording
+    meta_path = path.rsplit('.', 1)[0] + '.meta.json'
+    used = {'ticks_per_m': TICKS_PER_M, 'heading_offset': HEADING_OFFSET, 'heading_sign': -1.0}
+    if os.path.exists(meta_path):
+        with open(meta_path) as f:
+            used.update(json.load(f))
+        src = meta_path
+    elif offset_used is not None:
+        used['heading_offset'] = offset_used
+        src = 'command line'
+    else:
+        src = 'DEFAULTS (unknown - pass the heading_offset agv was started with)'
+    print(f'agv parameters during the recording ({src}): ticks_per_m={used["ticks_per_m"]:.0f}, '
+          f'heading_offset={used["heading_offset"]:.0f}')
 
     with open(path) as f:
         r = list(csv.DictReader(f))
@@ -153,14 +207,39 @@ def analyse(path):
           f'camera path length {length:.2f} m, cart travelled {data["fd"][-1]-data["fd"][0]:.2f} m')
     if length < 0.3:
         print('Path too short for a calibration (drive at least 1 m).')
-    # Sanity check: fd must never decrease noticeably and odometry must not jump. Both happen when
-    # agv was restarted during the recording or two agv nodes were running at the same time.
-    back = int(np.sum(np.diff(data['fd']) < -0.005))
+    # Sanity check: between two samples (20 ms) neither fd nor the odometry can jump by centimetres.
+    # Jumps happen when agv was restarted during the recording or two agv nodes were running.
+    fd_jumps = int(np.sum(np.abs(np.diff(data['fd'])) > 0.05))
     jumps = int(np.sum(np.hypot(np.diff(data['odom_x']), np.diff(data['odom_y'])) > 0.05))
-    if back or jumps:
-        print(f'!!! INVALID RECORDING: cart distance went backwards {back}x, odometry jumped {jumps}x.\n'
+    if fd_jumps or jumps:
+        print(f'!!! INVALID RECORDING: cart distance jumped {fd_jumps}x, odometry jumped {jumps}x.\n'
               '    agv was restarted during the recording, or two agv nodes were running.\n'
               '    The numbers below are meaningless - record again with exactly ONE agv.')
+
+    # Reversing: the body pushes the cart, the cart wheels slide sideways and the kinematic model
+    # does not hold (the controllers never reverse). Use only the longest forward-only stretch.
+    dfd = np.diff(data['fd'])
+    rev = int(np.sum(dfd < -0.002))
+    if rev:
+        fwd = np.concatenate([[True], dfd > -0.0005]) # small encoder noise is allowed
+        best, start = (0, 0), None
+        for k, ok in enumerate(np.append(fwd, False)):
+            if ok and start is None:
+                start = k
+            elif not ok and start is not None:
+                if data['fd'][k-1] - data['fd'][start] > data['fd'][best[1]-1 if best[1] else 0] - data['fd'][best[0]] \
+                        or best == (0, 0):
+                    best = (start, k)
+                start = None
+        a, b = best
+        print(f'Reversing detected ({-dfd[dfd < 0].sum():.2f} m backwards) -> using only the longest '
+              f'forward stretch: t = {data["t"][a]-data["t"][0]:.1f} .. {data["t"][b-1]-data["t"][0]:.1f} s, '
+              f'{data["fd"][b-1]-data["fd"][a]:.2f} m')
+        data = {k: v[a:b] for k, v in data.items()}
+        n = len(data['fd'])
+        if n < 50:
+            print('Forward stretch too short - drive forward only for the calibration.')
+            return
 
     def report(name, est):
         dp, dh = errors(data, est)
@@ -194,12 +273,14 @@ def analyse(path):
     report('fitted, D fixed at 0.1207', est2)
 
     print('\nSuggested agv parameters (D fixed - recommended unless the free fit is much better):')
-    print(f'  ticks_per_m    = {TICKS_PER_M / s2:9.0f}   (now {TICKS_PER_M:.0f}, distance scale {s2:.4f})')
-    print(f'  heading_offset = {HEADING_OFFSET + delta2 * HEADING_TICKS_PER_RAD:9.0f}   '
-          f'(now {HEADING_OFFSET}, cart-angle zero {degrees(delta2):+.2f}°)')
+    # gamma = sign*(H - offset)/tpr; gamma + delta = sign*(H - offset')/tpr -> offset' = offset - sign*delta*tpr
+    sgn = used['heading_sign']
+    print(f'  ticks_per_m    = {used["ticks_per_m"] / s2:9.0f}   (used {used["ticks_per_m"]:.0f}, distance scale {s2:.4f})')
+    print(f'  heading_offset = {used["heading_offset"] - sgn * delta2 * HEADING_TICKS_PER_RAD:9.0f}   '
+          f'(used {used["heading_offset"]:.0f}, cart-angle zero {degrees(delta2):+.2f}°)')
     print('Free fit (D too):')
-    print(f'  ticks_per_m = {TICKS_PER_M / s:.0f}, heading_offset = '
-          f'{HEADING_OFFSET + delta * HEADING_TICKS_PER_RAD:.0f}, joint_dist = {D:.4f}')
+    print(f'  ticks_per_m = {used["ticks_per_m"] / s:.0f}, heading_offset = '
+          f'{used["heading_offset"] - sgn * delta * HEADING_TICKS_PER_RAD:.0f}, joint_dist = {D:.4f}')
     print('Use them as: ros2 run amsagv agv --ros-args -p ticks_per_m:=<..> -p heading_offset:=<..>')
     print('Check the suggestion on a SECOND recording before changing the defaults in agv.py.')
 
@@ -228,7 +309,10 @@ def analyse(path):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3 or sys.argv[1] not in ('record', 'analyse'):
+    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ('record', 'analyse'):
         print(__doc__)
         sys.exit(1)
-    record(sys.argv[2]) if sys.argv[1] == 'record' else analyse(sys.argv[2])
+    if sys.argv[1] == 'record':
+        record(sys.argv[2])
+    else:
+        analyse(sys.argv[2], float(sys.argv[3]) if len(sys.argv) == 4 else None)

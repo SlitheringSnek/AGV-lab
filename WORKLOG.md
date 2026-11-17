@@ -363,7 +363,21 @@ New tool `tools/odom_calib.py` (run on the PC):
   running in another terminal). Signs: odometry moved 0.78 m while `fd` stayed 0, `fd` went backwards
   714×, odometry jumped back to (0, 0, 0). Two agv processes also share the serial port, so the robot
   itself behaves erratically. The tool now warns during recording if more than one node publishes
-  `/klemen/odom` and rejects recordings where `fd` goes backwards or odometry jumps.
+  `/klemen/odom` and rejects recordings where `fd` or the odometry jumps.
+- **`tools/run2.csv`, second attempt** (overwrote the invalid one; one agv, presumably started with
+  `heading_offset:=4731`, 59 s, 5.3 m forward + 0.6 m reversing):
+  - Reversing at the start: camera saw a 109° turn, odometry 45°. When reversing, the body pushes the
+    cart and the cart wheels slide sideways; the model does not hold (controllers never reverse).
+    → The tool now uses only the longest **forward** stretch (here 2.0 m, t = 16–33 s).
+  - Driving forward, heading changes of odometry and camera match within 2–3° (e.g. +101°/+101°,
+    +154°/+151°, −73°/−75°).
+  - Fit on the forward stretch: error 24 cm → 1.0 cm; suggests `heading_offset` 4731 − 29 = **4702**
+    (if agv ran with 4731), distance scale 0.9925 (0.75 %). Free fits of both runs: 4705 and 4704.
+- The tool now asks the running agv for its parameters at the start of a recording
+  (`<csv>.meta.json`) and computes the suggestion relative to them; for old recordings pass the
+  offset used: `analyse run2.csv 4731`.
+- **Status:** cart-angle zero ≈ **4700–4730** instead of 4660 (≈ 2–3°). To confirm: one more forward-only
+  recording with `heading_offset:=4705`; expect only a few cm error with the "current" parameters.
 
 ### 11. Repo
 `vaje-pdf/` (lab PDFs) added to the repo. `AMS__P_.pdf` is 50.7 MB: GitHub warns above 50 MB but
