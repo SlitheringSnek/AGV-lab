@@ -385,8 +385,22 @@ New tool `tools/odom_calib.py` (run on the PC):
 
   → **default `heading_offset` in `agv.py` changed 4660 → 4705.** Distance (`ticks_per_m` 111 200)
   and D (0.1207) unchanged.
-- **To confirm:** run 3 with the new default (no parameter), forward driving only; the "current
-  parameters" line should show only a few cm of error.
+- **Run 3 = verification** (`tools/run3.csv/png`): new default 4705, no parameters, forward only,
+  1.8 m with a left and a right curve (loop), 68 s:
+
+  | | run 1 (old 4660) | run 3 (new 4705) |
+  |---|---|---|
+  | position error max | 27.3 cm | **2.7 cm** |
+  | position error final | 27.2 cm | **0.8 cm** |
+  | heading error final | −28° | **+5°** |
+
+  Suggestions from run 3: 4692 (D fixed) / 4705 (free fit) → **4705 confirmed**.
+  Distance scale in the three runs 0.9965 / 0.9925 / 0.988 → `ticks_per_m` maybe ~112 000 instead of
+  111 200 (< 1 cm per m, near the noise) → left unchanged.
+
+**Summary of the odometry calibration:** `ticks_per_m` 111 200, `heading_offset` **4705**,
+`heading_sign` −1, D 0.1207 m. Odometry vs camera: < 3 cm over 1.8 m of forward driving with curves.
+Not valid when reversing (cart slides sideways).
 
 ### 11. Repo
 `vaje-pdf/` (lab PDFs) added to the repo. `AMS__P_.pdf` is 50.7 MB: GitHub warns above 50 MB but
