@@ -343,7 +343,22 @@ New tool `tools/odom_calib.py` (run on the PC):
   and `D`, fits them to the camera path (least squares), prints errors before/after, suggests
   `ticks_per_m` / `heading_offset` / `joint_dist`, saves a plot `run1.png`.
 - Validated on synthetic data: recovers an injected +5 % distance error (fit 1.048) and +3° cart
-  zero (fit +3.02°), error 160 cm → < 1 cm. **Not run on real data yet.**
+  zero (fit +3.02°), error 160 cm → < 1 cm.
+- **Real run `tools/run1.csv`** (teleop, 1.24 m, straight → 90° turn → straight, 30 s, plot `run1.png`):
+
+  | | final position error | final heading error |
+  |---|---|---|
+  | current parameters | 27.2 cm | −28.1° |
+  | fitted, D fixed | 0.2 cm | +1.8° |
+
+  → distance is correct (scale 0.9965 → ticks_per_m 111 590, i.e. 0.35 %), the error is the
+  **cart-angle zero: +3.1°** (`heading_offset` 4660 → **4731**). With the old zero, odometry thinks the
+  robot turns slightly right on every straight. 3° is not visible by eye, so the Nov 3 measurement
+  (cart straightened by hand) missed it. Free fit gives D = 0.13 (only mm better, conflicts with the
+  ruler) → keep D = 0.1207.
+  First attempt by pushing the robot by hand recorded 0 samples (`agv` was not running); pushing is
+  not suitable anyway (powered motors make the wheels skid).
+  **To do:** verify `heading_offset:=4731` on a second, different run before changing the default.
 
 ### 11. Repo
 `vaje-pdf/` (lab PDFs) added to the repo. `AMS__P_.pdf` is 50.7 MB: GitHub warns above 50 MB but
