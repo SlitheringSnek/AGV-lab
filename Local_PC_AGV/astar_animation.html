@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A* Step Through</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: controls + step message across the top; track graph and code on the left, open/closed lists on the right */
+:root{
+  --bg:#f2f4f3; --surface:#ffffff; --fg:#17201d; --muted:#5b6a64; --line:#d3dbd8; --track:#8f9c97; --ring:#c3ccc8;
+  --open:#2563c9; --open-bg:#e3ecfb;
+  --closed:#66726d; --closed-bg:#e5e9e7;
+  --cur:#b87200; --cur-bg:#fcefd4;
+  --path:#15875a; --path-bg:#d9f1e5;
+  --bad:#b23b3b; --bad-bg:#f8e1e1;
+  --sans:"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono:"IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#111614; --surface:#19201d; --fg:#e3eae7; --muted:#93a29c; --line:#2b3531; --track:#66746e; --ring:#2e3934;
+    --open:#72a3f6; --open-bg:#1b2a43; --closed:#9ba7a2; --closed-bg:#242c29;
+    --cur:#f2ab3c; --cur-bg:#3a2b10; --path:#4fcb92; --path-bg:#15352a; --bad:#ee7d7d; --bad-bg:#3d1d1d;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#111614; --surface:#19201d; --fg:#e3eae7; --muted:#93a29c; --line:#2b3531; --track:#66746e; --ring:#2e3934;
+  --open:#72a3f6; --open-bg:#1b2a43; --closed:#9ba7a2; --closed-bg:#242c29;
+  --cur:#f2ab3c; --cur-bg:#3a2b10; --path:#4fcb92; --path-bg:#15352a; --bad:#ee7d7d; --bad-bg:#3d1d1d;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.5}
+.wrap{max-width:1240px;margin:0 auto;padding-block:24px 40px;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));
+  display:grid;gap:16px}
+h1{font-size:1.6rem;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.intro{margin:4px 0 0;color:var(--muted);max-width:70ch}
+h2{font-size:.78rem;text-transform:uppercase;letter-spacing:.08em;margin:0 0 8px;color:var(--muted);font-weight:600}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+
+/* controls */
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+button{font:inherit;font-weight:500;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:8px;
+  padding:7px 14px;cursor:pointer;min-height:38px}
+button:hover{border-color:var(--track)}
+button:focus-visible{outline:2px solid var(--open);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+button.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.counter{font-family:var(--mono);font-size:.85rem;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
+.bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden;flex-basis:100%}
+.bar i{display:block;height:100%;background:var(--open);width:0;transition:width .25s}
+
+/* message */
+.msg{display:grid;gap:6px;border-left:4px solid var(--muted);border-radius:4px 10px 10px 4px;min-height:96px}
+.msg.ev-add{border-left-color:var(--path)}
+.msg.ev-update{border-left-color:var(--cur)}
+.msg.ev-worse,.msg.ev-skip{border-left-color:var(--bad)}
+.msg.ev-pop{border-left-color:var(--closed)}
+.msg.ev-goal,.msg.ev-path{border-left-color:var(--path)}
+.msg.ev-start{border-left-color:var(--open)}
+.chip{display:inline-block;font-family:var(--mono);font-size:.72rem;font-weight:600;padding:1px 8px;border-radius:99px;
+  text-transform:uppercase;letter-spacing:.06em;background:var(--closed-bg);color:var(--closed);justify-self:start}
+.chip.ev-add,.chip.ev-goal,.chip.ev-path{background:var(--path-bg);color:var(--path)}
+.chip.ev-update{background:var(--cur-bg);color:var(--cur)}
+.chip.ev-worse,.chip.ev-skip{background:var(--bad-bg);color:var(--bad)}
+.chip.ev-start,.chip.ev-intro{background:var(--open-bg);color:var(--open)}
+.msg p{margin:0;max-width:95ch}
+.msg .calc{font-family:var(--mono);font-size:.88rem;font-variant-numeric:tabular-nums}
+b.o{color:var(--open)} b.c{color:var(--closed)} b.u{color:var(--cur)} b.p{color:var(--path)} b.x{color:var(--bad)}
+
+/* main grid */
+.main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;align-items:start}
+.col{display:grid;gap:16px;min-width:0}
+@media (max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+
+/* graph */
+svg{width:100%;height:auto;display:block}
+.hcircle{fill:none;stroke:var(--ring);stroke-width:1.2;stroke-dasharray:2 5}
+.hlabel{fill:var(--muted);font-family:var(--mono);font-size:12px}
+.edge{stroke:var(--track);stroke-width:3;fill:none;stroke-linecap:round;transition:stroke .25s,stroke-width .25s}
+.edge.tree{stroke:var(--open);stroke-width:5}
+.edge.exam{stroke:var(--cur);stroke-width:7}
+.edge.reject{stroke:var(--bad);stroke-width:5;stroke-dasharray:8 7}
+.edge.dropped{stroke:var(--bad);stroke-width:4;stroke-dasharray:3 7}
+.edge.path{stroke:var(--path);stroke-width:8}
+.epill rect{fill:var(--surface);stroke:var(--line)}
+.epill text{fill:var(--fg);font-family:var(--mono);font-size:13px;font-weight:500;text-anchor:middle;dominant-baseline:central}
+.hline{stroke:var(--cur);stroke-width:1.6;stroke-dasharray:5 5;fill:none}
+.hline-label{fill:var(--cur);font-family:var(--mono);font-size:13px;font-weight:600}
+.node circle{fill:var(--surface);stroke:var(--track);stroke-width:2.5;transition:fill .25s,stroke .25s}
+.node text.id{font-family:var(--sans);font-weight:700;font-size:20px;text-anchor:middle;dominant-baseline:central;fill:var(--fg)}
+.node text.h{font-family:var(--mono);font-size:12px;text-anchor:middle;fill:var(--muted)}
+.node.open circle{fill:var(--open-bg);stroke:var(--open);stroke-width:3}
+.node.closed circle{fill:var(--closed-bg);stroke:var(--closed);stroke-width:3}
+.node.cur circle{fill:var(--cur-bg);stroke:var(--cur);stroke-width:4}
+.node.path circle{fill:var(--path-bg);stroke:var(--path);stroke-width:4}
+.node .look{fill:none;stroke:var(--cur);stroke-width:2.5;stroke-dasharray:5 4;opacity:0}
+.node.look .look{opacity:1}
+.tag{font-family:var(--mono);font-size:11px;font-weight:600;text-anchor:middle}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:.82rem;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:14px;height:14px;border-radius:50%;border:2.5px solid;display:inline-block}
+.sw.o{background:var(--open-bg);border-color:var(--open)}
+.sw.c{background:var(--closed-bg);border-color:var(--closed)}
+.sw.u{background:var(--cur-bg);border-color:var(--cur)}
+.sw.p{background:var(--path-bg);border-color:var(--path)}
+.ln{width:22px;height:0;border-top:3px solid var(--open);display:inline-block}
+.ln.dash{border-top:2px dashed var(--ring)}
+
+/* tables */
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:.9rem;font-variant-numeric:tabular-nums}
+th{font-family:var(--sans);font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
+  text-align:right;padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+tr:last-child td{border-bottom:none}
+td.nodecell{font-family:var(--sans);font-weight:700}
+td.f{font-weight:600}
+tr.is-new td{background:var(--path-bg)}
+tr.is-upd td{background:var(--cur-bg)}
+tr.is-kept td{background:var(--bad-bg)}
+tr.is-cur td{background:var(--cur-bg)}
+tr.is-goal td{background:var(--path-bg)}
+tr.flash td{animation:flash .7s ease-out}
+@keyframes flash{from{filter:brightness(.82)}to{filter:none}}
+s{color:var(--muted);text-decoration-thickness:1.5px;margin-right:4px}
+.badge{font-size:.68rem;font-weight:600;padding:0 6px;border-radius:99px;margin-left:6px;font-family:var(--sans);text-transform:uppercase;letter-spacing:.05em;vertical-align:1px}
+.badge.next{background:var(--open-bg);color:var(--open)}
+.badge.new{background:var(--path);color:var(--surface)}
+.badge.upd{background:var(--cur);color:var(--surface)}
+.badge.kept{background:var(--bad);color:var(--surface)}
+.empty td{color:var(--muted);font-family:var(--sans);text-align:left;font-style:italic}
+.note{font-size:.82rem;color:var(--muted);margin:8px 0 0}
+
+/* code */
+pre{margin:0;font-family:var(--mono);font-size:.82rem;line-height:1.65;overflow-x:auto}
+pre .l{display:block;padding:0 8px;border-radius:4px;white-space:pre}
+pre .l.hi{background:var(--cur-bg);box-shadow:inset 3px 0 0 var(--cur)}
+pre .n{color:var(--muted);display:inline-block;width:2.2ch;user-select:none}
+.formula{display:grid;gap:4px;font-size:.88rem}
+.formula div{display:flex;gap:10px}
+.formula code{font-family:var(--mono);font-weight:600;min-width:5ch}
+
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>A* on a small track, A to F</h1>
+    <p class="intro">Numbers on the lines are the real distance along the track. The dotted circles around F show the straight-line (Euclidean) distance to F, which is the heuristic <b>h</b>. Step through and watch the open and closed lists fill up.</p>
+  </header>
+
+  <div class="controls">
+    <button id="reset" type="button">Reset</button>
+    <button id="prev" type="button">◀ Back</button>
+    <button id="play" type="button" class="primary">Play</button>
+    <button id="next" type="button">Next ▶</button>
+    <span class="counter" id="counter">step 0 / 0</span>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+
+  <section class="card msg" id="msg" aria-live="polite">
+    <span class="chip" id="chip">intro</span>
+    <p id="text"></p>
+    <p class="calc" id="calc"></p>
+  </section>
+
+  <div class="main">
+    <div class="col">
+      <div class="card">
+        <h2>Track</h2>
+        <svg id="graph" viewBox="0 -8 870 490" role="img" aria-label="Graph of points A to F with distances"></svg>
+        <div class="legend">
+          <span><i class="sw o"></i>in open list</span>
+          <span><i class="sw c"></i>in closed list</span>
+          <span><i class="sw u"></i>being looked at</span>
+          <span><i class="sw p"></i>final path</span>
+          <span><i class="ln"></i>best known way in (prev)</span>
+          <span><i class="ln dash"></i>h circles around F</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Same steps in planning.py</h2>
+        <pre id="code"></pre>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card">
+        <h2>Open list (sorted by f)</h2>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Node</th><th>g</th><th>h</th><th>f = g+h</th><th>prev</th></tr></thead>
+            <tbody id="open"></tbody>
+          </table>
+        </div>
+        <p class="note">The top row has the smallest f and is popped next.</p>
+      </div>
+      <div class="card">
+        <h2>Closed list (final)</h2>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Node</th><th>g</th><th>prev</th></tr></thead>
+            <tbody id="closed"></tbody>
+          </table>
+        </div>
+        <p class="note">Once a node is closed, its g is the shortest distance from A. It is never changed again.</p>
+      </div>
+      <div class="card formula">
+        <h2>The three numbers</h2>
+        <div><code>g</code><span>distance already driven from A along the track</span></div>
+        <div><code>h</code><span>straight line to F, a guess of what is left (never too big)</span></div>
+        <div><code>f</code><span>g + h, the estimated total length through this node</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ---------- the example map ----------
+  const N = {A:[0,2], B:[2,4], C:[2,0], D:[4,2], E:[6,4], F:[8,2]};
+  const EDGES = [['A','B',3.0],['A','C',3.0],['B','D',4.5],['C','D',3.0],['B','E',4.2],['D','E',3.2],['D','F',6.0],['E','F',3.0]];
+  const START='A', GOAL='F';
+  const S=90, OX=70, OY=50;
+  const px=id=>OX+N[id][0]*S, py=id=>OY+(4-N[id][1])*S;
+  const h=id=>Math.hypot(N[id][0]-N[GOAL][0], N[id][1]-N[GOAL][1]);
+  const nbrs=id=>EDGES.filter(e=>e[0]===id||e[1]===id).map(e=>[e[0]===id?e[1]:e[0], e[2]]);
+  const f2=v=>v.toFixed(2);
+  const ekey=(a,b)=>[a,b].sort().join('');
+
+  const CODE = [
+    "open_list = [[start, 0, h(start), None]]",
+    "closed = {}",
+    "while open_list:",
+    "    open_list.sort(key=lambda x: x[2])   # smallest f first",
+    "    node, g, f, prev = open_list.pop(0)",
+    "    closed[node] = prev",
+    "    if node == goal: return rebuild_path()",
+    "    for nxt, dist in neighbours(node):",
+    "        if nxt in closed: continue",
+    "        g_new = g + dist",
+    "        row = find(open_list, nxt)",
+    "        if row is None:",
+    "            open_list.append([nxt, g_new, g_new + h(nxt), node])",
+    "        elif g_new < row[1]:",
+    "            row[1:] = [g_new, g_new + h(nxt), node]   # better way found"
+  ];
+
+  // ---------- run A* once and record every small step ----------
+  const steps = [];
+  let open = [], closed = [], order = 0;
+  const sortOpen = l => l.slice().sort((a,b)=>a.f-b.f || a.ord-b.ord);
+  function snap(o){
+    steps.push(Object.assign({
+      open: open.map(r=>Object.assign({}, r)),
+      closed: closed.map(r=>Object.assign({}, r)),
+      cur:null, look:null, edge:null, hFrom:null, changed:null, old:null, dropped:null, path:null, lines:[]
+    }, o));
+  }
+
+  snap({ev:'intro', title:'intro',
+    text:`Goal: the shortest way from <b>A</b> to <b>F</b>. Both lists are empty. Press <b>Next</b> (or the → key) to start.`,
+    calc:`h(n) = √((x_n − x_F)² + (y_n − y_F)²)   e.g. h(D) = 4.00, h(B) = 6.32`});
+
+  open.push({id:START, g:0, f:h(START), prev:null, ord:order++});
+  snap({ev:'start', title:'start', changed:START, hFrom:START, cur:null, look:START, lines:[0,1],
+    text:`Put the start <b>A</b> in the open list. Nothing driven yet, so g = 0. The straight line from A to F is 8.00, so f = 8.00 and prev = None.`,
+    calc:`[A, g=0.00, f=0 + 8.00 = 8.00, prev=None]`});
+
+  while (open.length){
+    const sorted = sortOpen(open);
+    const cur = sorted[0];
+    let tie = '';
+    if (sorted.length>1 && Math.abs(sorted[1].f-cur.f)<1e-9) tie = ` (tie with ${sorted[1].id}, but ${cur.id} was added first)`;
+    else if (sorted.length>1) tie = `, next best is ${sorted[1].id} with f = ${f2(sorted[1].f)}`;
+    open = open.filter(r=>r!==cur);
+    closed.push({id:cur.id, g:cur.g, prev:cur.prev});
+
+    if (cur.id===GOAL){
+      snap({ev:'goal', title:'goal reached', cur:cur.id, lines:[3,4,5,6],
+        text:`Sort by f and pop <b>${cur.id}</b>. It is the goal, so we stop. Every row still open has f ≥ ${f2(cur.f)}, so no other way can be shorter than <b>${f2(cur.g)}</b>.`,
+        calc:`pop → [${cur.id}, g=${f2(cur.g)}, f=${f2(cur.f)}, prev=${cur.prev}]`});
+      const path=[]; let n=cur.id;
+      while(n){ path.unshift(n); n = closed.find(r=>r.id===n).prev; }
+      snap({ev:'path', title:'rebuild path', path, lines:[6],
+        text:`Walk back through <b>prev</b> in the closed list: ${path.slice().reverse().join(' ← ')}. Reverse it to get the path <b class="p">${path.join(' → ')}</b>.`,
+        calc:path.slice(1).map((n,i)=>{const e=EDGES.find(e=>ekey(e[0],e[1])===ekey(path[i],n));return f2(e[2]);}).join(' + ')+` = ${f2(cur.g)}`});
+      break;
+    }
+
+    snap({ev:'pop', title:'pop smallest f', cur:cur.id, hFrom:null, lines:[3,4,5],
+      text:`Sort the open list by f. The smallest is <b>${cur.id}</b> with f = ${f2(cur.f)}${tie}. Pop it and move it to the <b class="c">closed</b> list. Its g = ${f2(cur.g)} is now final.`,
+      calc:`pop → [${cur.id}, g=${f2(cur.g)}, f=${f2(cur.f)}, prev=${cur.prev ?? 'None'}]`});
+
+    for (const [n, d] of nbrs(cur.id)){
+      const edge=[cur.id,n];
+      if (closed.some(r=>r.id===n)){
+        snap({ev:'skip', title:'already closed', cur:cur.id, look:n, edge, lines:[7,8], rejectEdge:true,
+          text:`Neighbour <b>${n}</b> is already closed. Its shortest distance is known, so skip it.`,
+          calc:`${n} in closed → continue`});
+        continue;
+      }
+      const g = cur.g + d;
+      const row = open.find(r=>r.id===n);
+      if (!row){
+        open.push({id:n, g, f:g+h(n), prev:cur.id, ord:order++});
+        snap({ev:'add', title:'new row', cur:cur.id, look:n, edge, hFrom:n, changed:n, lines:[7,9,10,11,12],
+          text:`Neighbour <b>${n}</b> is not in the open list yet, so add it. The track from ${cur.id} to ${n} is ${f2(d)}. The straight line from ${n} to F is ${f2(h(n))}.`,
+          calc:`g = ${f2(cur.g)} + ${f2(d)} = ${f2(g)}   f = ${f2(g)} + ${f2(h(n))} = ${f2(g+h(n))}   → [${n}, ${f2(g)}, ${f2(g+h(n))}, ${cur.id}]`});
+      } else if (g < row.g){
+        const old = {g:row.g, f:row.f, prev:row.prev};
+        row.g = g; row.f = g+h(n); row.prev = cur.id;
+        snap({ev:'update', title:'better way found', cur:cur.id, look:n, edge, hFrom:n, changed:n, old, dropped:[old.prev,n], lines:[7,9,10,13,14],
+          text:`<b>${n}</b> is already in the open list with g = ${f2(old.g)} (via ${old.prev}). Going through <b>${cur.id}</b> is shorter, so <b class="u">update the row</b>: new g, new f and prev = ${cur.id}. h stays the same.`,
+          calc:`${f2(cur.g)} + ${f2(d)} = ${f2(g)} < ${f2(old.g)}   →   g ${f2(old.g)}→${f2(g)}, f ${f2(old.f)}→${f2(row.f)}, prev ${old.prev}→${cur.id}`});
+      } else {
+        snap({ev:'worse', title:'not better, keep', cur:cur.id, look:n, edge, changed:n, rejectEdge:true, lines:[7,9,10,13],
+          text:`<b>${n}</b> is already in the open list with g = ${f2(row.g)} (via ${row.prev}). Going through ${cur.id} would be longer, so <b class="x">keep the old row</b> and change nothing.`,
+          calc:`${f2(cur.g)} + ${f2(d)} = ${f2(g)} ≥ ${f2(row.g)}   → no change`});
+      }
+    }
+  }
+
+  // ---------- drawing ----------
+  const svg = document.getElementById('graph');
+  const NS='http://www.w3.org/2000/svg';
+  const el=(tag,attrs,parent)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);(parent||svg).appendChild(e);return e;};
+
+  const defs = el('defs',{});
+  const clip = el('clipPath',{id:'clipArea'},defs);
+  el('rect',{x:0,y:-8,width:870,height:490},clip);
+  const gCirc = el('g',{'clip-path':'url(#clipArea)'});
+  [2,4,6,8].forEach(r=>{
+    el('circle',{class:'hcircle',cx:px(GOAL),cy:py(GOAL),r:r*S},gCirc);
+    const a = -10*Math.PI/180;
+    const t = el('text',{class:'hlabel',x:px(GOAL)-r*S*Math.cos(a)-4,y:py(GOAL)+r*S*Math.sin(a)-4,'text-anchor':'middle'},gCirc);
+    t.textContent='h='+r;
+  });
+
+  const edgeEls={};
+  EDGES.forEach(([a,b])=>{ edgeEls[ekey(a,b)] = el('line',{class:'edge',x1:px(a),y1:py(a),x2:px(b),y2:py(b)}); });
+  const hLine = el('line',{class:'hline'}); const hText = el('text',{class:'hline-label'});
+  EDGES.forEach(([a,b,d])=>{
+    const g = el('g',{class:'epill'});
+    const mx=(px(a)+px(b))/2, my=(py(a)+py(b))/2;
+    el('rect',{x:mx-22,y:my-11,width:44,height:22,rx:11},g);
+    el('text',{x:mx,y:my},g).textContent=d.toFixed(1);
+  });
+
+  const nodeEls={}, tagEls={};
+  Object.keys(N).forEach(id=>{
+    const g = el('g',{class:'node'});
+    el('circle',{class:'look',cx:px(id),cy:py(id),r:34},g);
+    el('circle',{cx:px(id),cy:py(id),r:26},g);
+    el('text',{class:'id',x:px(id),y:py(id)},g).textContent=id;
+    const above = (id==='B'||id==='E');
+    el('text',{class:'h',x:px(id),y:above?py(id)-40:py(id)+48},g).textContent='h '+h(id).toFixed(2);
+    nodeEls[id]=g;
+    tagEls[id]=el('text',{class:'tag',x:px(id)+(id==='F'?0:0),y:above?py(id)+46:py(id)-36},g);
+  });
+
+  // ---------- code panel ----------
+  const codeEl=document.getElementById('code');
+  codeEl.innerHTML = CODE.map((l,i)=>`<span class="l" data-i="${i}"><span class="n">${i+1}</span>${l.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span>`).join('');
+  const codeLines=[...codeEl.querySelectorAll('.l')];
+
+  // ---------- render one step ----------
+  const $=id=>document.getElementById(id);
+  let idx=0, timer=null;
+
+  function render(){
+    const s=steps[idx];
+    $('counter').textContent=`step ${idx} / ${steps.length-1}`;
+    $('bar').style.width=(idx/(steps.length-1)*100)+'%';
+    $('prev').disabled = idx===0; $('next').disabled = idx===steps.length-1;
+    $('reset').disabled = idx===0;
+
+    const msg=$('msg'); msg.className='card msg ev-'+s.ev;
+    const chip=$('chip'); chip.className='chip ev-'+s.ev; chip.textContent=s.title;
+    $('text').innerHTML=s.text; $('calc').textContent=s.calc||'';
+
+    // nodes
+    const inOpen=new Set(s.open.map(r=>r.id)), inClosed=new Set(s.closed.map(r=>r.id));
+    Object.keys(N).forEach(id=>{
+      let c='node';
+      if (s.path && s.path.includes(id)) c+=' path';
+      else if (id===s.cur) c+=' cur';
+      else if (inClosed.has(id)) c+=' closed';
+      else if (inOpen.has(id)) c+=' open';
+      if (id===s.look) c+=' look';
+      nodeEls[id].setAttribute('class',c);
+      const row = s.open.find(r=>r.id===id) || s.closed.find(r=>r.id===id);
+      const t=tagEls[id];
+      t.textContent = row ? 'g '+f2(row.g) : '';
+      t.setAttribute('fill', inClosed.has(id) ? 'var(--closed)' : 'var(--open)');
+      if (s.path && s.path.includes(id)) t.setAttribute('fill','var(--path)');
+    });
+
+    // edges
+    const tree=new Set();
+    [...s.open, ...s.closed].forEach(r=>{ if(r.prev) tree.add(ekey(r.prev,r.id)); });
+    Object.entries(edgeEls).forEach(([k,e])=>{
+      let c='edge';
+      if (s.path){ for(let i=1;i<s.path.length;i++) if(ekey(s.path[i-1],s.path[i])===k) c+=' path'; }
+      if (c==='edge' && tree.has(k)) c+=' tree';
+      if (s.dropped && ekey(...s.dropped)===k) c='edge dropped';
+      if (s.edge && ekey(...s.edge)===k) c = s.rejectEdge ? 'edge reject' : 'edge exam';
+      e.setAttribute('class',c);
+    });
+
+    // heuristic line
+    const hf=s.hFrom;
+    if (hf && hf!==GOAL){
+      hLine.setAttribute('x1',px(hf)); hLine.setAttribute('y1',py(hf));
+      hLine.setAttribute('x2',px(GOAL)); hLine.setAttribute('y2',py(GOAL));
+      hLine.style.display='';
+      const mx=(px(hf)+px(GOAL))/2, my=(py(hf)+py(GOAL))/2;
+      hText.setAttribute('x',mx); hText.setAttribute('y',my+ (py(hf)<py(GOAL)? -10: (py(hf)>py(GOAL)? 22 : -10)));
+      hText.setAttribute('text-anchor','middle');
+      hText.textContent='h('+hf+') = '+f2(h(hf));
+      hText.style.display='';
+    } else { hLine.style.display='none'; hText.style.display='none'; }
+
+    // open table
+    const ob=$('open');
+    const rows=sortOpen(s.open);
+    if (!rows.length) ob.innerHTML='<tr class="empty"><td colspan="5">empty</td></tr>';
+    else ob.innerHTML = rows.map((r,i)=>{
+      let cls='', badge='';
+      const isCh = r.id===s.changed;
+      if (isCh && s.ev==='add'){cls='is-new flash';badge='<span class="badge new">new</span>';}
+      if (isCh && s.ev==='update'){cls='is-upd flash';badge='<span class="badge upd">updated</span>';}
+      if (isCh && s.ev==='worse'){cls='is-kept';badge='<span class="badge kept">kept</span>';}
+      if (isCh && s.ev==='start'){cls='is-new flash';badge='<span class="badge new">new</span>';}
+      if (!badge && i===0 && s.ev!=='goal' && s.ev!=='path') badge='<span class="badge next">next</span>';
+      const o = (isCh && s.ev==='update') ? s.old : null;
+      return `<tr class="${cls}"><td class="nodecell">${r.id}${badge}</td>`+
+        `<td>${o?`<s>${f2(o.g)}</s>`:''}${f2(r.g)}</td>`+
+        `<td>${f2(h(r.id))}</td>`+
+        `<td class="f">${o?`<s>${f2(o.f)}</s>`:''}${f2(r.f)}</td>`+
+        `<td>${o?`<s>${o.prev}</s>`:''}${r.prev ?? 'None'}</td></tr>`;
+    }).join('');
+
+    // closed table
+    const cb=$('closed');
+    if (!s.closed.length) cb.innerHTML='<tr class="empty"><td colspan="3">empty</td></tr>';
+    else cb.innerHTML = s.closed.map(r=>{
+      let cls='';
+      if (s.path && s.path.includes(r.id)) cls='is-goal';
+      else if (r.id===s.cur && (s.ev==='pop'||s.ev==='goal')) cls='is-cur flash';
+      else if (r.id===s.cur) cls='is-cur';
+      return `<tr class="${cls}"><td class="nodecell">${r.id}</td><td>${f2(r.g)}</td><td>${r.prev ?? 'None'}</td></tr>`;
+    }).join('');
+
+    // code
+    codeLines.forEach((l,i)=>l.classList.toggle('hi', s.lines.includes(i)));
+  }
+
+  function go(i){ idx=Math.max(0,Math.min(steps.length-1,i)); render(); if(idx===steps.length-1) stop(); }
+  function stop(){ if(timer){clearInterval(timer);timer=null;} $('play').textContent='Play'; }
+  function play(){
+    if (timer){ stop(); return; }
+    if (idx===steps.length-1) go(0);
+    $('play').textContent='Pause';
+    timer=setInterval(()=>go(idx+1), 2200);
+  }
+  $('next').onclick=()=>{stop();go(idx+1);};
+  $('prev').onclick=()=>{stop();go(idx-1);};
+  $('reset').onclick=()=>{stop();go(0);};
+  $('play').onclick=play;
+  document.addEventListener('keydown',e=>{
+    if (e.target.tagName==='BUTTON' && (e.key===' '||e.key==='Enter')) return;
+    if (e.key==='ArrowRight'){stop();go(idx+1);}
+    else if (e.key==='ArrowLeft'){stop();go(idx-1);}
+    else if (e.key===' '){e.preventDefault();play();}
+  });
+  render();
+})();
+</script>
+</body>
+</html>
