@@ -431,3 +431,21 @@ measured by odometry and tape only.
 3. Next task: path planning (`planning.py`: `find_path`, `generate_actions`); `control_line` already
    listens to `path_actions`.
 4. Optional: `ticks_per_m` ≈ 112 000 (all three camera runs slightly short, < 1 %).
+
+---
+
+## 2026-11-24 – Task 3 (path planning), on the lab PC without the robot
+
+A* implemented in `planning.py` (`find_path` + `generate_actions`). The lab PC copy is in
+`Local_PC_AGV/` (its `agv.py`, `control_line.py`, `control_point_odom.py` are older than `src/`).
+- Same path lengths as Dijkstra for all 3969 start/goal pairs. Example 2 → 12: `[2, 3, 112, 12]`,
+  `[('left', 3, 0.217), ('right', 112, 0.375), ('right', 12, 0.437)]`.
+- **Explanation for the defence** (pseudocode, worked example, why it is optimal, likely questions):
+  `Local_PC_AGV/ASTAR_NOTES.md`.
+- Animation: `Local_PC_AGV/astar_animation.html` (open in a browser).
+- Good tutorial: https://www.redblobgames.com/pathfinding/a-star/introduction.html
+
+### Open items
+1. Extend `control_line.py` to execute `/path_actions` (left/right edge per action, NFC tag ids for
+   tags 1–20, `line.distance` for virtual tags 101+).
+2. Copy `planning.py` into `src/` once tested.
