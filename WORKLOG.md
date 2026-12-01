@@ -449,3 +449,35 @@ A* implemented in `planning.py` (`find_path` + `generate_actions`). The lab PC c
 1. Extend `control_line.py` to execute `/path_actions` (left/right edge per action, NFC tag ids for
    tags 1–20, `line.distance` for virtual tags 101+).
 2. Copy `planning.py` into `src/` once tested.
+
+---
+
+## 2026-12-01 – Task 3: path following in `control_line` (simulation, no robot)
+
+Branch `task3-path-following`. `planning.py` copied into `src/`.
+
+### 1. Actions and how `control_line` executes them
+Action `(name, next_tag, dist)` = "follow the `name` side of the line from the current tag to
+`next_tag`, which is `dist` m ahead". The side is set right at the tag, so the robot takes the right
+branch at the split after it.
+- Real tag (1–20) reached = its NFC chip is read (`MTAG` maps chip number → tag). If the chip is not read
+  `tag_miss` (0.10 m) after its planned position, continue by distance and print a warning.
+- Virtual tag (101+) reached = `fd − fd_at_previous_tag ≥ dist`.
+- Last tag reached → stop, print `GOAL tag X reached`, wait for a new path. In the display: right-click
+  the goal tag as the new start, left-click a new goal.
+- Unexpected tag (not the next one and not already passed) → stop: the robot is off the planned path.
+- New parameters: `wait_path` (default true: stand still until a path arrives; false = Task 2
+  behaviour), `tag_miss`.
+- Fixed: the old code compared the action tag with the raw chip number, so it never matched.
+
+### 2. Simulation
+`sim_path_agv.py` = fake `agv` + `tag_reader`: distance from `cmd_vel`, line always centred, chip
+numbers of the real tags on the path. No geometry (it assumes the right branch is always taken).
+`sim.bash` = local-only ROS (Fast DDS, localhost, domain 77, namespace `/simtest`).
+Test (v = 0.3): 2 → 12 (`3` NFC, `112` distance, `12` NFC, stop), then 12 → 19 (`127`, `136` distance,
+`19` NFC, stop), then 19 → 20 with chip 20 not read (`miss_tag:=20`): continued by distance, stopped. OK.
+
+### Open items
+1. Robot test: where the NFC reader is relative to the split (is switching side at the tag early
+   enough / not too early?), `half_width` when switching sides, tags that are sometimes not read.
+2. Merge the branch into `main` when it works on the robot.

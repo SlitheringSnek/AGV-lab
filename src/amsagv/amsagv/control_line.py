@@ -4,9 +4,12 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from amsagv.ams import Node, qos_cmd, qos_sensor, qos_event, qos_actions
 from geometry_msgs.msg import Twist
-from amsagv_msgs.msg import LineStamped, TagStamped, ActionsStamped
+from amsagv_msgs.msg import LineStamped, TagStamped, TagsStamped, ActionsStamped
 from math import pi, sin, cos, isnan, radians, degrees
 from amsagv.world import MTAG
+
+# Tags with an NFC chip (1-20). Virtual tags (101+) have no chip and are reached by distance.
+REAL_TAGS = set(MTAG.values())
 
 
 # Line-sensor geometry: 7 sensors, index 0 = right side, index 6 = left side, 3 = middle.
@@ -56,8 +59,10 @@ def main():
     fd = 0.0         # Travelled distance (from the line message)
     cross_start = None # fd where the crossing (all bright) started
     mode = None      # 'center', 'left' or 'right' (set from the parameter below)
-    actions = []     # Pending path actions: [(name, tag_id, distance)]
-    switch = None    # (name, fd at which to switch) after the action's tag was seen
+    actions = []     # Remaining path actions: [(name, next_tag, distance to next_tag)], from path_planning
+    path = []        # Tags of the current path (from path_tags)
+    passed = []      # Tags of the current path that are already reached (incl. the start tag)
+    seg_start = 0.0  # fd at the tag where the current action started
 
 
 
@@ -77,17 +82,46 @@ def main():
 
 
 
+    # Path following: an action (name, next_tag, dist) means "follow the `name` side of the line
+    # from the current tag to next_tag, which is dist metres ahead". The side is chosen right at the
+    # tag, so the robot takes the correct branch at the split that follows the tag.
+    def next_action():
+        name, nxt, dist = actions[0]
+        set_mode(name)
+        how = 'NFC' if nxt in REAL_TAGS else 'distance'
+        print(f'>>> follow the {mode} side to tag {nxt} ({dist:.3f} m, detected by {how})')
+
+    def tag_reached(at, how):
+        '''The tag of the current action was reached at travelled distance `at`.'''
+        nonlocal seg_start, v_stop
+        name, nxt, dist = actions.pop(0)
+        passed.append(nxt)
+        print(f'>>> tag {nxt} reached by {how} after {at - seg_start:.3f} m (planned {dist:.3f} m)')
+        seg_start = at
+        if actions:
+            next_action()
+        else:
+            v_stop = True
+            print(f'>>> GOAL tag {nxt} reached. Waiting for a new path (select {nxt} as the new start).')
+
+
+
     # Handle line sensor
     def handle_line(msg):
-        nonlocal e_prev, was_lost, fd, cross_start, switch
+        nonlocal e_prev, was_lost, fd, cross_start
 
         fd = msg.line.distance
         gamma = msg.line.heading # Front-cart angle w.r.t. the body (+ = left)
 
-        # Pending action: switch the mode once the distance after the tag is travelled
-        if switch is not None and fd >= switch[1]:
-            set_mode(switch[0])
-            switch = None
+        # Path following: virtual tags (no NFC chip) are reached by the travelled distance. Real tags
+        # are reached in handle_tag; if a chip is not detected, continue by distance after tag_miss.
+        if actions and not v_stop:
+            name, nxt, dist = actions[0]
+            if nxt not in REAL_TAGS and fd - seg_start >= dist:
+                tag_reached(seg_start + dist, 'distance')
+            elif nxt in REAL_TAGS and fd - seg_start >= dist + param_tag_miss:
+                print(f'!!! NFC tag {nxt} not detected, assuming it was passed')
+                tag_reached(seg_start + dist, 'distance (NFC missed)')
 
         state, centre, left_edge, right_edge = analyse_line(msg.line.values)
 
@@ -143,6 +177,11 @@ def main():
                 status += ', gamma limit'
             e_prev = e
 
+        if actions and not v_stop:
+            status += f' | to tag {actions[0][1]}: {fd - seg_start:.3f}/{actions[0][2]:.3f} m'
+        elif not actions and v_stop:
+            status += ' | waiting for path'
+
         if param_debug:
             vals = ' '.join(f'{int(x):3d}' for x in msg.line.values)
             es = f'{e:+.2f}' if e is not None else '  ---'
@@ -160,23 +199,47 @@ def main():
 
     # Handle tag message
     def handle_tag(msg):
-        nonlocal tag, switch
-        tag = MTAG.get(msg.tag.id, None)
+        nonlocal tag, actions, v_stop
+        tag = MTAG.get(msg.tag.id, None) # NFC chip number -> tag 1..20
         print(f'New tag: {msg.tag.id} -> {tag}')
-        # Next path action belongs to this tag: switch mode after its distance
-        if actions and actions[0][1] == msg.tag.id:
-            name, _, dist = actions.pop(0)
-            switch = (name, fd + dist)
-            print(f'>>> action "{name}" in {dist:.3f} m')
+        if tag is None or not actions or v_stop:
+            return # unknown chip (e.g. an alternative tag) or no path being driven
+        if tag == actions[0][1]:
+            tag_reached(fd, 'NFC')
+        elif tag in passed:
+            pass   # a tag we already passed (e.g. the start tag read again when driving off)
+        else:
+            print(f'!!! Unexpected tag {tag}, expected {actions[0][1]}: '
+                  f'the robot is not on the planned path -> STOP')
+            v_stop = True
+            actions = []
 
 
 
-    # Handle path actions (from path_planning): list of (name, tag id, distance after the tag)
+    # Handle the path (from path_planning): list of tags, published together with the actions
+    def handle_path_tags(msg):
+        nonlocal path
+        path = [t.tag.id for t in msg.tags]
+        # The two messages can arrive in either order
+        if actions and path and path[-1] == actions[-1][1] and not passed:
+            passed.append(path[0])
+
+    # Handle path actions (from path_planning): list of (name, next tag, distance to it).
+    # The robot must be standing at the start tag of the path.
     def handle_actions(msg):
-        nonlocal actions, v_stop
+        nonlocal actions, seg_start, v_stop
         actions = [(a.action.name, a.action.id, a.action.distance) for a in msg.actions]
-        v_stop = False
         print(f'New path actions: {actions}')
+        passed.clear()
+        if not actions:
+            v_stop = True
+            print('>>> Empty path (no path found, or start = goal): standing still')
+            return
+        if path and path[-1] == actions[-1][1]:
+            passed.append(path[0])
+        seg_start = fd
+        v_stop = False
+        next_action()
 
 
 
@@ -200,9 +263,16 @@ def main():
         # Max distance driven straight while the whole sensor is bright (crossroads), m
         param_cross_dist = node.declare_parameter('cross_dist', 0.06).value
         param_debug = node.declare_parameter('debug', True).value
+        # Path following: stand still until path_planning sends a path (false = follow the line
+        # right away in `mode`, as in Task 2)
+        param_wait_path = node.declare_parameter('wait_path', True).value
+        # If an NFC tag is not detected this far past its planned position, continue by distance, m
+        param_tag_miss = node.declare_parameter('tag_miss', 0.10).value
 
-        v_stop = False
+        v_stop = param_wait_path
         set_mode(param_mode)
+        if v_stop:
+            print('>>> Waiting for a path: select start and goal in the display')
 
         # Velocity commands publisher.
         pub_cmd_vel = node.create_publisher(Twist, 'cmd_vel', qos_cmd)
@@ -212,6 +282,8 @@ def main():
         sub_tag = node.create_subscription(TagStamped, 'tag', handle_tag, qos_event)
         # Path actions subscriber
         sub_actions = node.create_subscription(ActionsStamped, 'path_actions', handle_actions, qos_actions)
+        # Path tags subscriber (to know the start tag of the path)
+        sub_path_tags = node.create_subscription(TagsStamped, 'path_tags', handle_path_tags, qos_actions)
 
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
