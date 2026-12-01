@@ -249,7 +249,7 @@ def main():
     try:
         # Controller parameters (run with: ros2 run amsagv control_line --ros-args -p kp:=1.5 ...)
         # Pass floats as floats (1.0, not 1).
-        param_v = node.declare_parameter('v', 0.05).value             # Forward velocity, m/s (0 = steering-only test)
+        param_v = node.declare_parameter('v', 0.10).value             # Forward velocity, m/s (0 = steering-only test; 0.15 is about the max for the tight curves)
         param_kp = node.declare_parameter('kp', 1.5).value            # Proportional gain
         param_kd = node.declare_parameter('kd', 0.0).value            # Derivative gain
         param_w_max = node.declare_parameter('w_max', 1.5).value      # Max angular velocity, rad/s
