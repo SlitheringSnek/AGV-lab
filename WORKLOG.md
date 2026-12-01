@@ -454,7 +454,7 @@ A* implemented in `planning.py` (`find_path` + `generate_actions`). The lab PC c
 
 ## 2026-12-01 – Task 3: path following in `control_line` (simulation, no robot)
 
-Branch `task3-path-following`. `planning.py` copied into `src/`.
+Branch `machine` (= `agv` + PC work). `planning.py` copied into `src/`.
 
 ### 1. Actions and how `control_line` executes them
 Action `(name, next_tag, dist)` = "follow the `name` side of the line from the current tag to
@@ -477,7 +477,50 @@ numbers of the real tags on the path. No geometry (it assumes the right branch i
 Test (v = 0.3): 2 → 12 (`3` NFC, `112` distance, `12` NFC, stop), then 12 → 19 (`127`, `136` distance,
 `19` NFC, stop), then 19 → 20 with chip 20 not read (`miss_tag:=20`): continued by distance, stopped. OK.
 
+### 3. Robot test (same day): cart-angle zero moved by ~130°
+How it was run: robot `agv`, `tag_reader`, `front`; PC (normal robot terminals, NOT `sim.bash`)
+`python3 -m amsagv.control_line`, `path_planning`, `display` from `~/AGV-lab/src/amsagv`
+(`ros2 run` on the PC still starts the old code in `~/ros/src`).
+- First: nothing moved, because `agv`/`tag_reader` on the robot were not started (`/klemen/line` had
+  no publisher). `control_line` only drives when line messages arrive.
+- Then: still no motion, `control_line` printed `CART FOLDED (|gamma|>100)` with the cart straight.
+  The robot log (`~/.ros/log/<date>-klemen-*/launch.log`, `agv` prints `enc: ... H=...`) showed
+  **H ≈ 1749 with the cart straight**, but `agv` assumes `heading_offset` 4705 (17 Nov, camera) →
+  straight read as +130°. 3 Nov 4660 and 17 Nov 4705 agreed within 2°, so this is a real shift
+  (sensor magnet/coupling slipped, or cart/electronics swapped?). **Tell the lab assistant.**
+- Fix for now: `ros2 run amsagv agv --ros-args -p heading_offset:=1749` → gamma 0.0° straight.
+  `ros2 run` also shows the `enc:` line on screen (`ros2 launch` only writes it to the log).
+- **Gotcha:** the old launch was still running → two `agv` on the serial port → `SerialException:
+  device reports readiness to read but returned no data (... multiple access on port?)`, and line
+  messages alternating gamma 0 / +130. Stop the launch (Ctrl+C or `pkill -f lib/amsagv/`) first.
+- For Task 3 the cart angle is only used by the safety limits (60°/100°) in `control_line`; `fd`
+  (wheel distance) does not depend on it. For odometry tasks redo the camera calibration
+  (`tools/odom_calib.py`).
+- After that: **first real path runs work** (NFC tags, virtual tags by distance, stop at the goal).
+
+### 4. Wrong start clicks, early stop, speed
+- Right-click = start (sends nothing), left-click = goal (sends start + goal). Clicking the goal first
+  sends a path from the OLD start → wrong actions for where the robot really is.
+- Path 104 → 1 (one action, left, 1.91 m, goal = NFC tag 1) stopped ~0.4 m before tag 1. Most likely
+  the robot stood ~0.5 m behind 104 (≈ at tag 5): chip 1 not read by 1.91 + `tag_miss` → "NFC missed"
+  → goal by distance, too early.
+- Fixes (simulated with new `sim_path_agv -p start_offset:=…`):
+  - `control_line`: for the final real goal tag, keep looking for its chip up to
+    `max(tag_miss, goal_miss · dist)` (`goal_miss` 0.25 → 0.48 m on 1.91 m). Offset 0.4 → reached by NFC
+    at 2.315 m; offset 0.6 → stops with the warning; 2 → 12 unchanged. Intermediate tags stay 0.10 m.
+  - `display`: after a valid path, the goal becomes the next start (status bar `next start: tag X`);
+    next time only left-click the goal. Right-click only after moving the robot by hand.
+- Speed: default `v` 0.05 → **0.10 m/s**. `tag_reader` polls at 100 Hz (fine up to ~0.3 m/s); the limit
+  is turning on tight curves (R ≈ 0.1 m needs 1.0 rad/s at 0.1 m/s, `w_max` 1.5) → ~0.15 m/s max.
+- Centring: line logs of 17 Nov (`line.txt`, `line_right.txt` on the robot) through `analyse_line`:
+  tape width ≈ 2.9 spacings (p25–p75 2.8–3.1), splits 3.5–6. Line centre median 3.10 / 2.93
+  (ideal 3.00) → edge following already drives in the middle (~1 mm); it only leaves the middle at
+  splits, on purpose. NFC misses are therefore more likely the chip/reader than the line position.
+- Careful: 137 → 142 and 132 → 143 (dotted in the map) have **no tape**; `control_line` stops there.
+
 ### Open items
-1. Robot test: where the NFC reader is relative to the split (is switching side at the tag early
-   enough / not too early?), `half_width` when switching sides, tags that are sometimes not read.
-2. Merge the branch into `main` when it works on the robot.
+1. Robot: confirm `heading_offset` 1749 is stable after several runs → set it as the default in
+   `agv.py` on the robot; lab assistant about the shifted cart sensor.
+2. Robot: test `goal_miss` and the display "next start", v = 0.10 and 0.15; note which tags are missed.
+3. The tape-less links 137 → 142 / 132 → 143: avoid them in the planner or drive them straight by distance.
+4. Merge `machine` into `main` when it works on the robot.
