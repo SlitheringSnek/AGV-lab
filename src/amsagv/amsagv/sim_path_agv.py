@@ -46,7 +46,7 @@ def main():
         if goal is not None and path[0] != goal:
             print(f'[sim] note: new path starts at {path[0]}, robot was at {goal} -> teleporting it')
         route = []
-        s = fd
+        s = fd + param_start_offset # robot really stands start_offset m before the start tag
         for a, b in zip(path[:-1], path[1:]):
             links = tag_map[a]
             dist = next(links[i + 1] for i in range(0, len(links), 2) if links[i] == b)
@@ -87,6 +87,8 @@ def main():
 
     try:
         param_miss_tag = node.declare_parameter('miss_tag', 0).value # Tag whose chip is never read
+        # The robot stands this far (m) BEFORE the selected start tag (simulates a wrong start click)
+        param_start_offset = node.declare_parameter('start_offset', 0.0).value
 
         pub_line = node.create_publisher(LineStamped, 'line', qos_sensor)
         pub_tag = node.create_publisher(TagStamped, 'tag', qos_event)

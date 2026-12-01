@@ -115,11 +115,14 @@ def main():
 
         # Path following: virtual tags (no NFC chip) are reached by the travelled distance. Real tags
         # are reached in handle_tag; if a chip is not detected, continue by distance after tag_miss.
+        # For the goal tag keep looking longer (goal_miss * dist), so that a start position that is a
+        # bit off does not stop the robot before the goal.
         if actions and not v_stop:
             name, nxt, dist = actions[0]
+            miss = param_tag_miss if len(actions) > 1 else max(param_tag_miss, param_goal_miss * dist)
             if nxt not in REAL_TAGS and fd - seg_start >= dist:
                 tag_reached(seg_start + dist, 'distance')
-            elif nxt in REAL_TAGS and fd - seg_start >= dist + param_tag_miss:
+            elif nxt in REAL_TAGS and fd - seg_start >= dist + miss:
                 print(f'!!! NFC tag {nxt} not detected, assuming it was passed')
                 tag_reached(seg_start + dist, 'distance (NFC missed)')
 
@@ -268,6 +271,8 @@ def main():
         param_wait_path = node.declare_parameter('wait_path', True).value
         # If an NFC tag is not detected this far past its planned position, continue by distance, m
         param_tag_miss = node.declare_parameter('tag_miss', 0.10).value
+        # Goal tag (real): keep looking for its chip up to this fraction of the last distance past it
+        param_goal_miss = node.declare_parameter('goal_miss', 0.25).value
 
         v_stop = param_wait_path
         set_mode(param_mode)

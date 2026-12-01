@@ -172,6 +172,11 @@ class AmsMapCanvas(FigureCanvas):
             self._path_color = 'k' if mismatch else None
             if mismatch:
                 self._node.get_logger().warning(f'Received path does not match the start and goal tag: {path}')
+            if not mismatch and self._goal_tag is not None:
+                # The robot drives to the goal and waits there, so the goal is the start of the next
+                # path: the next left click is enough (right click only if the robot was moved by hand)
+                self._start, self._start_tag = self._goal, self._goal_tag
+                mismatch = f'; next start: tag {self._goal_tag}'
             self.status.emit(f'Received path is valid{mismatch}')
             msg_path = Path()
             msg_path.header.frame_id = 'world'
