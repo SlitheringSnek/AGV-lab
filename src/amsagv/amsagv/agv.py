@@ -94,6 +94,8 @@ def main():
             msg_odom.header.stamp = t
             msg_odom.pose.pose = pose_to_msg(x, y, phi)
             msg_odom.pose.pose.position.z = gamma
+            # Travelled distance of the front cart in this step (Task 4: input of the EKF prediction)
+            msg_odom.twist.twist.linear.x = ds_s
             # Publish odometry message
             pub_odom.publish(msg_odom)
 
