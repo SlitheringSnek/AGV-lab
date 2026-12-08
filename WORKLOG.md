@@ -524,3 +524,37 @@ How it was run: robot `agv`, `tag_reader`, `front`; PC (normal robot terminals, 
 2. Robot: test `goal_miss` and the display "next start", v = 0.10 and 0.15; note which tags are missed.
 3. The tape-less links 137 → 142 / 132 → 143: avoid them in the planner or drive them straight by distance.
 4. Merge `machine` into `main` when it works on the robot.
+
+---
+
+## 2026-12-08 – Task 4 (localisation, EKF), review of all tasks for the hand-in
+
+### 1. Task 4: EKF with odometry + virtual GPS (`localisation_gps.py`)
+From `ams-lab-task4.pdf`: prediction with the odometry model (input `dd`, `γ`), correction with the
+virtual GPS of the lab camera (ArUco marker on the body). Details and equations: `docs/HOW_IT_WORKS.md`.
+- `agv.py` now also publishes `dd` (front-cart distance of the step) in `odom.twist.twist.linear.x`
+  (required by the PDF). **The robot needs this version of `agv.py`.**
+- Measured: `/klemen/gps` 2.0 Hz, robot standing still: std 0.106 m (x) / 0.092 m (y), range 0.41 m.
+  Static TF `klemen/base → klemen/marker`: x = 0.030 m → M = 0.030 m.
+- `σγ`: 2° per step → filter trusts odometry too much, rejects the GPS, diverges (simulation);
+  sweep 2–30°: 15° best (0.037 m RMS with 0.5° cart bias, 0.069 m with 2°). Outlier gate χ² 13.8 with
+  recovery after 3 rejections in a row.
+- Start pose: after 0.5 m, fit of the odometry marker path to the GPS points (or `phi_init`).
+- Tests: `tools/ekf_offline_test.py` (Jacobians vs numeric 1e-11; 12 m drive: odometry 5.6 m RMS, GPS
+  0.22 m, EKF 0.07 m); ROS node with fake `/odom` + `/gps` (isolated): init after 0.55 m, then
+  0.041 m RMS, heading 4°. **Not yet run on the robot.**
+- Rviz config (`world.rviz`): added `GPS` (PointStamped) and `Estimate` (Odometry with covariance).
+
+### 2. Review for the hand-in
+- Clean build of the repository (`colcon build` in an empty workspace): both packages build, all 16
+  `ros2 run amsagv …` programs start (`sim_path_agv` added to `setup.py`). All modules compile;
+  pyflakes: no errors.
+- Removed `Local_PC_AGV/` (old copy of the package); the A* notes and animation are now in `docs/`.
+- New `README.md` (how to build and run each task) and `docs/HOW_IT_WORKS.md` (all algorithms).
+- Not done / optional: `control_point.py` (control in the world frame) is still the template;
+  `localisation.py` (localisation with NFC tags) is still the template (the PDF uses `localisation_gps`).
+
+### Open items
+1. Robot: update `~/ros` to this version (new `agv.py`), check the cart zero (`gamma` ≈ 0 with the
+   cart straight, else `heading_offset:=H`), then run Task 4 and compare `/estimate` with the camera.
+2. Robot: re-check tasks 1–3 once before the presentation (README commands).

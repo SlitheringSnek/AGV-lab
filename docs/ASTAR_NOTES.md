@@ -1,6 +1,6 @@
 # A* path planning: notes for Task 3 (and the defence)
 
-Code: `Local_PC_AGV/amsagv/amsagv/planning.py` (`find_path`, `generate_actions`).
+Code: `src/amsagv/amsagv/planning.py` (`find_path`, `generate_actions`).
 
 ## Learning material
 
@@ -8,7 +8,7 @@ Code: `Local_PC_AGV/amsagv/amsagv/planning.py` (`find_path`, `generate_actions`)
   https://www.redblobgames.com/pathfinding/a-star/introduction.html
   Interactive. Builds up from Breadth First Search → Dijkstra → Greedy Best-First → A*, with the same
   frontier/`came_from`/`cost_so_far` ideas we use (`open_list`, `prev`, `g`).
-- **Our animation**: `Local_PC_AGV/astar_animation.html`. Open it in a browser and step through A* on
+- **Our animation**: `docs/astar_animation.html`. Open it in a browser and step through A* on
   a small A–F example: open/closed lists, a row being updated when a shorter way is found, and a row kept
   when the new way is longer. The online copy (private, owner only) is https://claude.ai/artifact/2ZMoCwvn9Xsj75NvxqR86Z.
 - Original paper: P. E. Hart, N. J. Nilsson, B. Raphael, "A Formal Basis for the Heuristic Determination

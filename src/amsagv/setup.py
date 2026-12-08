@@ -45,6 +45,7 @@ setup(
             'tag_converter = amsagv.tag_converter:main',
             'tags_converters = amsagv.tags_converters:main',
             'display = amsagv.display:main',
+            'sim_path_agv = amsagv.sim_path_agv:main',
         ],
     },
 )
