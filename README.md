@@ -92,6 +92,18 @@ Path following in simulation: in each terminal `source sim.bash` (local-only ROS
 robot), then `ros2 run amsagv sim_path_agv` (fake `agv` + `tag_reader`), `control_line`,
 `path_planning` and `display` as in Task 3.
 
+## On another computer (no robot, no ROS needed)
+
+```bash
+git clone -b machine https://github.com/SlitheringSnek/AGV-lab.git && cd AGV-lab
+pip install numpy                          # only dependency of the two commands below
+cd src/amsagv && python3 -m amsagv.planning && cd ../..   # A*: path and actions for 2 -> 12
+python3 tools/ekf_offline_test.py          # EKF: Jacobian check, simulated drive, start-pose fit
+```
+Open `docs/astar_animation.html` in a browser (A* step by step). Explanations for the presentation:
+`docs/HOW_IT_WORKS.md`, `docs/ASTAR_NOTES.md`; what was measured on which day: `WORKLOG.md`.
+The ROS nodes, the panel and the simulation (`sim.bash`) need ROS 2 Lyrical.
+
 ## Repository
 
 ```

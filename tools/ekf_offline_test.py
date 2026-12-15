@@ -15,6 +15,35 @@ import os, sys
 from math import *
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'amsagv'))
+
+# Without ROS (e.g. a laptop with only Python + numpy): the EKF class itself needs no ROS, but its file
+# imports the ROS libraries for the node. Replace them with empty stand-ins so the import works.
+try:
+    import rclpy  # noqa: F401
+except ImportError:
+    import importlib.abc, importlib.machinery
+    from unittest.mock import MagicMock
+
+    class _RosStub(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+        PREFIXES = ('rclpy', 'tf2_ros', 'geometry_msgs', 'nav_msgs', 'sensor_msgs', 'std_msgs',
+                    'amsagv_msgs', 'builtin_interfaces', 'rcl_interfaces')
+
+        def find_spec(self, name, path, target=None):
+            if name.split('.')[0] in self.PREFIXES:
+                return importlib.machinery.ModuleSpec(name, self, is_package=True)
+            return None
+
+        def create_module(self, spec):
+            module = MagicMock()
+            module.__path__ = []
+            return module
+
+        def exec_module(self, module):
+            pass
+
+    sys.meta_path.insert(0, _RosStub())
+    print('(ROS not installed: ROS libraries replaced by stand-ins, the EKF maths runs unchanged)\n')
+
 from amsagv.localisation_gps import Ekf, fit_start_pose
 from amsagv.ams import wrap_to_pi
 
