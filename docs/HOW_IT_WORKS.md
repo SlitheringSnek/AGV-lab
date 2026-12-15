@@ -44,8 +44,12 @@ Against the lab camera: < 3 cm error over 1.8 m of driving with curves.
    one branch only, so the robot **takes that branch**.
 3. Error `e = (pos − 3)/3 ∈ [−1, 1]`, PD control `ω = kp·e + kd·ė` (kp = 1.5), limited to 1.5 rad/s;
    speed `v = v0·max(0.5, 1 − |e|)` (slower in sharp turns, but never stopping).
-4. Safety: no line → stop at once; all bright (crossing) → straight for at most 6 cm; cart angle
-   > 60° → no further turning, > 100° → stop (the cart would fold and push the body backwards).
+4. Safety: all bright (crossing) → straight for at most 6 cm; cart angle > 60° → no further turning,
+   > 100° → stop (the cart would fold and push the body backwards).
+5. Line lost (tight U-turn: the line leaves the sensor on the inside of the curve): stand still (v = 0)
+   and turn the cart towards the side where the line was seen last (`w_search` 1 rad/s), until the
+   sensor finds it again; give up and stop after 1.5 s or at a cart angle of 80°. (Added 2026-12-15;
+   before, the robot stopped for good when the line was lost.)
 
 ## Task 2b: control to a point / pose (`control_point_odom.py`)
 
@@ -111,6 +115,12 @@ Design decisions:
   (simulation); 15° gives 0.04–0.07 m with 0.5–2° cart-angle bias.
 - **Outliers**: GPS points with Mahalanobis distance² > 13.8 (χ², 2 DOF, 0.1 %) are rejected; after 3
   rejections in a row the estimate itself must be wrong, so the point is accepted and P enlarged.
+- **Old GPS points are ignored** (measured 2026-12-15): when the camera does not see the marker
+  (covered, edge of the image) the lab GPS keeps sending the **last seen** position (+ noise) at 2 Hz,
+  with the time stamp of that old camera image. Points older than 0.5 s are skipped, so the filter
+  runs on the prediction only (P grows) until the marker is seen again. Before this, the frozen points
+  were rejected 3×, then accepted by the recovery rule and pulled the estimate back to where the
+  marker was covered (0.77 m error). Replay of the recorded run: error after a 38 s cover 1.04 m → 0.07 m.
 - **Start**: the world heading is unknown at the start. After 0.5 m of driving the odometry path of the
   marker is fitted to the GPS points (rotation + translation, least squares) → start pose; or
   `phi_init` is given.
@@ -125,3 +135,7 @@ the EKF linearises them at the current estimate (A, F, C). *What does K do?* Wei
 prediction: large P (uncertain prediction) or small R → trust GPS more. *Why is the estimate smoother
 than the GPS?* Between GPS points (0.5 s) odometry is accurate over short distances; the GPS only
 corrects the slow drift. *What if the GPS stops?* Prediction continues (pure odometry), P grows.
+*Is skipping GPS points still a Kalman filter?* Yes: the KF has two independent steps, prediction and
+correction. Without a valid measurement only the prediction is done (standard for missing data); the
+uncertainty P grows and the next valid GPS point gets a large K. The χ² gate is the standard
+validation gate of the KF (reject measurements that are impossible given P and R).

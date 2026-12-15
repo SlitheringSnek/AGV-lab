@@ -63,6 +63,8 @@ def main():
     path = []        # Tags of the current path (from path_tags)
     passed = []      # Tags of the current path that are already reached (incl. the start tag)
     seg_start = 0.0  # fd at the tag where the current action started
+    last_side = 0    # Side where the line was seen last: +1 left, -1 right, 0 middle (for the search)
+    lost_steps = 0   # Sensor messages since the line was lost (50 Hz)
 
 
 
@@ -108,7 +110,7 @@ def main():
 
     # Handle line sensor
     def handle_line(msg):
-        nonlocal e_prev, was_lost, fd, cross_start
+        nonlocal e_prev, was_lost, fd, cross_start, last_side, lost_steps
 
         fd = msg.line.distance
         gamma = msg.line.heading # Front-cart angle w.r.t. the body (+ = left)
@@ -139,6 +141,8 @@ def main():
             else:
                 pos = centre
             e = param_sign * (pos - MID) / MID      # [-1, 1], + = line on the left
+            lost_steps = 0
+            last_side = 1 if e > 0.05 else (-1 if e < -0.05 else 0)
         elif state == CROSSING:
             # Whole sensor on tape: drive straight across, for at most cross_dist
             if cross_start is None:
@@ -151,8 +155,21 @@ def main():
         else:
             cross_start = None
 
-        if e is None or v_stop:
-            # Off the line (or stop action): stop immediately
+        if e is None and state == NO_LINE and not v_stop and last_side != 0 and \
+                lost_steps < param_search_time * 50.0:
+            # Line lost in a tight curve: it left the sensor on the inside of the curve. Turn the cart
+            # on the spot (v = 0) towards the side where the line was seen last, until the sensor finds
+            # it again; give up after search_time or at the cart-angle limit gamma_search.
+            lost_steps += 1
+            v, w = 0.0, last_side * param_w_search
+            status = f'line lost -> searching {"left" if last_side > 0 else "right"} {lost_steps / 50.0:.2f} s'
+            if abs(gamma) > param_gamma_search and w * gamma > 0.0:
+                w = 0.0
+                lost_steps = int(param_search_time * 50.0) # no more searching -> stop below next time
+                status = f'line lost, cart at {degrees(param_gamma_search):.0f}° -> stop'
+            was_lost = True
+        elif e is None or v_stop:
+            # Off the line (or stop action): stop
             v, w = 0.0, 0.0
             was_lost = True
             if v_stop:
@@ -259,6 +276,11 @@ def main():
         param_sign = node.declare_parameter('sign', 1.0).value        # Set to -1.0 if it steers away from the line
         param_gamma_max = radians(node.declare_parameter('gamma_max', 60.0).value)   # Cart-angle limit, deg
         param_gamma_stop = radians(node.declare_parameter('gamma_stop', 100.0).value) # Stop if the cart is folded, deg
+        # Line lost (tight U-turn): turn the cart towards the side where it was seen last, at w_search,
+        # for at most search_time, and not beyond the cart angle gamma_search (0 = no search: stop)
+        param_search_time = node.declare_parameter('search_time', 1.5).value             # s
+        param_w_search = node.declare_parameter('w_search', 1.0).value                    # rad/s
+        param_gamma_search = radians(node.declare_parameter('gamma_search', 80.0).value)  # deg
         # Which part of the line to follow: center, left (takes left branches) or right
         param_mode = node.declare_parameter('mode', 'center').value
         # Half of the tape width, in sensor spacings (measured: edges at 2.47 and 5.38 -> 1.45)

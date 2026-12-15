@@ -558,3 +558,54 @@ virtual GPS of the lab camera (ArUco marker on the body). Details and equations:
 1. Robot: update `~/ros` to this version (new `agv.py`), check the cart zero (`gamma` ≈ 0 with the
    cart straight, else `heading_offset:=H`), then run Task 4 and compare `/estimate` with the camera.
 2. Robot: re-check tasks 1–3 once before the presentation (README commands).
+
+## 2026-12-15: robot update, odometry check, control panel, EKF on the robot
+
+### 1. Setup
+- Pushed `machine` (Task 4 + hand-in review). Robot `~/ros` switched from its old local `main`
+  (= `origin/agv`, contained in `machine`) to `machine`, rebuilt. PC: `~/AGV-lab` built, so
+  `ros2 run` uses it after `source ~/AGV-lab/install/setup.bash` (`~/ros/src` on the PC is old code).
+- Cart zero: `H` = 1747 with the cart straight → `heading_offset` **1749 confirmed** (same as 1 Dec).
+- New `STARTUP.md`: startup checklist (terminals, robot update, cart zero, commands, common problems).
+
+### 2. Odometry while following the line (camera = truth, `tools/odom_calib.py`)
+| run | driven | end error | max error | heading at the end |
+|---|---|---|---|---|
+| `tools/line2_first.csv` | 0.84 m, 150° curve | 1.0 cm | 2.0 cm | 1.9° |
+| `tools/line2.csv` | 2.7 m, U-turn | 4.2 cm | 8.2 cm | 10.5° |
+Fitted parameters differ by < 1.2 % / 0.2°: no recalibration needed. (`line1.csv` invalid: `agv`
+restarted during the recording.) Gotcha: after every `agv` restart redo *2D Pose Estimate*, otherwise
+Rviz draws the odometry from the old start pose (looks like a huge error, it is not).
+
+### 3. Control panel `panel.sh` (`tools/agv_panel.py`)
+One window instead of ~8 terminals: robot programs over ssh (key via `ssh-copy-id`), PC programs,
+logs in tabs, live `gamma`/`H`/topic rates, STOP button, keyboard driving, recordings in `recordings/`.
+Prevents today's mistakes: one controller at a time, `localisation_gps` and `set_odom_frame` stop each
+other (both set `world → odom`), restart `agv` = odometry 0. `panel.sh` also undoes the VS Code snap
+variables (Qt `display` crashed: GLib-GIO-ERROR "antialiasing").
+
+### 4. EKF on the robot
+- First try broken by the setup: `agv` restarted while `localisation_gps` collected its start-pose
+  points (mixed odometry from before/after → wrong heading), and `set_odom_frame` ran too.
+  Fix: `localisation_gps` clears the start-pose points when the odometry jumps (> 0.2 m).
+- Then: estimate on the GPS points and on the camera pose while following the line; picking the robot
+  up and putting it elsewhere is corrected within 1–2.4 s (outlier recovery).
+- **Marker covered:** estimate went wrong. Bag `recordings/ekf_cover_154625` (not in git, 60 MB):
+  while the camera does not see the marker, `/gps` (node `gps`) keeps publishing the LAST seen position
+  + noise at 2 Hz, with the old camera time stamp (37.8 s covered → stamps 37.8 s old; normally 0.06 s).
+  The EKF rejected them 3×, then the recovery accepted them → estimate pulled back to where the cover
+  went on (0.77 m). **Fix:** ignore GPS points older than `gps_max_age` 0.5 s → odometry only while
+  covered. Replay of the whole run (8.5 min): error just after the 38 s cover 1.04 m → **0.07 m**;
+  95 % of the time < 5 cm; odometry alone 2.0 m. GPS noise today: std ~0.04 m (vs 0.1 on 8 Dec).
+- Not yet tested on the robot.
+
+### 5. Line following: tight U-turns
+The robot stopped for good in tight curves (`no line`: the line leaves the 7 sensors on the inside).
+New in `control_line`: when the line is lost, stand still and turn the cart towards the side where it
+was seen last (1 rad/s, max 1.5 s, max cart angle 80°), then continue. Normal following unchanged
+(simulation); **not yet tested on the robot** (the simulation cannot make a U-turn).
+
+### Open items (next session)
+1. Restart `localisation_gps` and `control_line` (new code), repeat the cover test and a U-turn.
+2. Re-check point/pose/points (tab 2) and Task 3 (tab 3) with the panel before the presentation.
+

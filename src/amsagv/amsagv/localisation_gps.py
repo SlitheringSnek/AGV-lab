@@ -25,6 +25,7 @@ from amsagv.ams import Node, qos_sensor
 import tf2_ros
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
+from rclpy.time import Time
 from geometry_msgs.msg import PointStamped
 import numpy as np
 from amsagv.ams import wrap_to_pi, get_frame_prefix, multiply_quaternion, conjugate_quaternion, quaternion_to_rotation_matrix, quaternion_msg_to_phi
@@ -119,6 +120,7 @@ def main():
     init_odom = []       # Odometry poses at the GPS measurements (until initialised)
     init_gps = []        # GPS measurements (until initialised)
     n_rejected = 0
+    gps_stale = False    # The camera lost the marker: the GPS repeats an old position (see handle_gps)
 
     def initialise(x, y, phi, cov_xy, cov_phi):
         nonlocal initialised
@@ -130,8 +132,23 @@ def main():
 
 
     def handle_gps(msg_gps):
-        nonlocal n_rejected
+        nonlocal n_rejected, gps_stale
         zx, zy = msg_gps.point.x, msg_gps.point.y
+
+        # When the camera does not see the marker (covered, or at the edge of the image), the lab's
+        # virtual GPS keeps publishing the LAST seen position (+ noise) at 2 Hz. Its time stamp is the
+        # time of that camera image, so it gets older and older (measured 2026-12-15: 37.8 s covered
+        # -> stamps up to 37.8 s old; normally ~0.06 s). Such a point is not a measurement of where
+        # the robot is now -> ignore it; the EKF then runs on the prediction (odometry) only.
+        age = (node.get_clock().now() - Time.from_msg(msg_gps.header.stamp)).nanoseconds * 1e-9
+        if age > param_gps_max_age:
+            if not gps_stale:
+                print(f'GPS is old ({age:.1f} s): camera lost the marker -> odometry only')
+            gps_stale = True
+            return
+        if gps_stale:
+            print('GPS is current again -> corrections on')
+            gps_stale = False
 
         if not initialised:
             if odom_pose is None:
@@ -167,8 +184,18 @@ def main():
         nonlocal odom_pose, odom_dist
         dd = msg_odom.twist.twist.linear.x      # Travelled distance of the front cart in this step
         gamma = msg_odom.pose.pose.position.z   # Front-cart angle
-        odom_pose = (msg_odom.pose.pose.position.x, msg_odom.pose.pose.position.y,
-                     quaternion_msg_to_phi(msg_odom.pose.pose.orientation))
+        new_pose = (msg_odom.pose.pose.position.x, msg_odom.pose.pose.position.y,
+                    quaternion_msg_to_phi(msg_odom.pose.pose.orientation))
+        # agv restarted while waiting for the start pose: its odometry starts again at 0, so the
+        # odometry poses collected so far no longer belong to the same frame -> collect again.
+        # (After initialisation the EKF only uses dd and gamma, so a restart does no harm then.)
+        if not initialised and odom_pose is not None and \
+                hypot(new_pose[0] - odom_pose[0], new_pose[1] - odom_pose[1]) > 0.2:
+            print('Odometry jumped (agv restarted?): start-pose points cleared, collecting again')
+            init_odom.clear()
+            init_gps.clear()
+            odom_dist = 0.0
+        odom_pose = new_pose
         odom_dist += abs(dd)
 
         if not initialised:
@@ -240,6 +267,8 @@ def main():
         param_phi_init = node.declare_parameter('phi_init', float('nan')).value
         param_phi_init = None if isnan(param_phi_init) else radians(param_phi_init)
         param_init_dist = node.declare_parameter('init_dist', 0.5).value
+        # GPS points older than this (camera image time) are ignored (marker not visible), s
+        param_gps_max_age = node.declare_parameter('gps_max_age', 0.5).value
 
         ekf = Ekf(param_D, param_M, param_sigma_dd, param_sigma_gamma, param_sigma_gps)
         if param_phi_init is None:
