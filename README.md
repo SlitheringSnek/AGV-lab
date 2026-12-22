@@ -17,6 +17,7 @@ How each algorithm works, with the equations: [`docs/HOW_IT_WORKS.md`](docs/HOW_
 A* in detail: [`docs/ASTAR_NOTES.md`](docs/ASTAR_NOTES.md) and the step-through animation
 [`docs/astar_animation.html`](docs/astar_animation.html). Lab notes and measurements: [`WORKLOG.md`](WORKLOG.md).
 Start of a lab session (setup, cart-angle zero, commands, common problems): [`STARTUP.md`](STARTUP.md).
+Defence checklist (what to show for each task, expected results, how to explain it): [`docs/DEFENSE.md`](docs/DEFENSE.md).
 Control panel (all programs in one window): `./panel.sh` ([`tools/agv_panel.py`](tools/agv_panel.py)).
 
 ## Build
