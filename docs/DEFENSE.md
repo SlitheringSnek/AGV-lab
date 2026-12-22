@@ -64,8 +64,9 @@ edges), command `/cmd_vel` (`v_s`, `ω_s`); NFC tags with `tag_reader` + `tag_be
 **Show:**
 1. ☐ Robot on a line. Tab 2: mode **left**, v 0.10 → **Follow the line**. At a fork it takes the
    left branch. ☐ Same with **right**.
-2. ☐ A tight U-turn: watch the `control_line` tab, it may print `line lost -> searching ...` and
-   continue.
+2. ☐ The tight curve above tag 111 (mode **left**, towards tag 2): the `control_line` tab may print
+   `line lost -> creeping left ...` for ~1–2 s, then it finds the line and continues.
+   (Every program's output is also saved in `recordings/logs/<date>/`.)
 3. ☐ NFC: tab Robot **▶ tag_reader** → the tags appear in its tab when driving over them.
 
 **Expect:** stays on the line, takes the chosen branch; at a crossing (all sensors bright) drives
@@ -74,12 +75,19 @@ straight ≤ 6 cm.
 **Explain:** 7 brightness sensors. Threshold = (min + max)/2 → centroid of the bright sensors (centre
 mode) or the outer left/right edge minus half the tape width (left/right mode → at a split the edge
 belongs to one branch, so the robot takes that branch). Error `e ∈ [−1, 1]` → `ω = kp·e`, speed
-`v = v0·max(0.5, 1 − |e|)` (slower in sharp curves). Tight curves (7.5 cm radius need a ~60° cart angle): the cart may turn up
+`v = max(3 cm/s, v0·(1 − |e|)·cos γ)` (slower in sharp curves, but never below 3 cm/s: slower than
+that the real motors stall). Tight curves (7.5 cm radius need a ~60° cart angle): the cart may turn up
 to 80° and the angle is held there so the body follows around the tightest arc; line lost → turn the
-cart towards where the line was last seen, then creep forward slowly until it is found. > 100° → stop.
+cart towards where the line was last seen, then creep forward slowly on the tightest arc; still not
+found → swing the cart back to the other side (sweeps the sensor in front of the joint), then stop.
 
-**Status:** ✔ robot (17 Nov, 15 Dec). ☐ **Tight curves (22 Dec: hold at 80°, creep search) only tested
-in simulation** (the 15 Dec version still stopped in the curve above tag 111 on the robot).
+*Why was the U-turn so hard?* The sensor is only 2 cm in front of the swivel joint, the curve has a
+7.5 cm radius (needs ~60° cart angle, 96° for a full 180° at that radius). The earlier versions failed
+because the speed dropped to ~1 cm/s in the curve (motors barely move) and the search ran out.
+
+**Status:** ✔ robot (17 Nov, 15 Dec). ✔ **Tight curve above tag 111 on the robot (22 Dec, c29e70e)**:
+line lost for ~1.6 s at the tightest point, found again by the creep search. ☐ Repeat 2–3× from
+different starts.
 
 ---
 
@@ -167,7 +175,9 @@ Filter, prediction with the odometry model (input `Δd, γ`, noise Q), correctio
 3. ☐ **Cover the marker** with paper while it drives: tab says `GPS is old ... -> odometry only`, the
    estimate keeps following the line; uncover → `GPS is current again`.
 4. ☐ **Pick the robot up and put it elsewhere**: the estimate jumps back onto it within 1–2 s.
-5. ☐ Offline: `python3 tools/ekf_offline_test.py` (Jacobians, simulated drive).
+5. ☐ **Odometry only for comparison:** untick *use GPS* in tab 4 before ▶ (the start pose still
+   comes from the GPS fit, or give `phi_init`): the estimate drifts away from the robot.
+6. ☐ Offline: `python3 tools/ekf_offline_test.py` (Jacobians, simulated drive).
 
 **Expect:** 95 % of the time < 5 cm from the camera (replay of the 15 Dec run); after a 38 s cover
 0.07 m; odometry alone over the same run 2 m.
@@ -179,6 +189,12 @@ the models are nonlinear (sin/cos) → linearised with the Jacobians A, F, C at 
 R from the measured GPS noise; Q: distance noise ∝ Δd, cart-angle noise 15° (tuned). Start pose:
 fit of the first 0.5 m of odometry onto the GPS points. Outliers: χ² gate; 3 rejections in a row →
 the estimate must be wrong → accept and enlarge P (that is the pick-up case).
+
+**Q:** *Why is odometry only so bad?* Odometry integrates small errors (wheel slip, wheel diameter,
+cart-angle offset); a heading error of a few degrees grows into a position error proportional to the
+distance driven, and nothing corrects it (P only grows). Over the 15 Dec run: 2 m off, the EKF 5 cm.
+That is exactly why the GPS correction is needed; the GPS alone is noisy (±4 cm) and slow (2 Hz),
+odometry alone drifts: the EKF combines both.
 
 **Q:** *Is skipping old GPS points still a Kalman filter?* Yes: the two steps are independent;
 without a valid measurement only the prediction runs (P grows), the next valid point gets a big K.
@@ -203,6 +219,6 @@ recorded data (replay), not live.**
 
 ## Still to test before the defence
 
-- ☐ Tight curves / U-turn with **Follow the line** (22 Dec version).
+- ✔ Tight curve / U-turn with **Follow the line** (22 Dec, c29e70e). ☐ Repeat a few times.
 - ☐ EKF with the marker covered (live).
 - ☐ Task 3 once with the panel.

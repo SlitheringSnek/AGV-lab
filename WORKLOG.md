@@ -640,3 +640,17 @@ unchanged. **Not yet tested on the robot.**
 Per lab requirement: what the PDF asked, code, how to show it with the panel, expected numbers, what to
 say, status. Suggested 15-minute demo order.
 
+### 4. Tight curve: solved on the robot (c29e70e)
+The 22 Dec 15:09 run (camera recording) still stopped: the cart reached 82°, the robot crept only 11 cm
+in 10 s (speed `v·v_min·cos γ` ≈ 1 cm/s, at which the motors barely move), the body had already turned
+to the exit direction (east) but the cart was held at 80° (sensor pointing north), and the creep search
+(10 cm) ran out. **Fix:** minimum speed `v_floor` 3 cm/s while on the line, creep at 3 cm/s, and a last
+search step that swings the cart back past straight to the other limit before stopping.
+Robot 15:19: **passed**; the line was lost ~1.6 s at the tightest point (log: 79 × `creeping left`),
+found again by the creep, the swing-back was not needed. Bag of the run: `recordings/uturn_151115`
+(not in git).
+
+### 5. Panel / EKF additions
+- The panel saves the output of every program to `recordings/logs/<date>/<time>_<program>.log`.
+- `localisation_gps` parameter `use_gps` (panel tab 4 checkbox): false = prediction only (odometry),
+  to compare with the full EKF. Odometry only drifts (expected), the EKF stays on the robot.
