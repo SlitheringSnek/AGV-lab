@@ -5,7 +5,7 @@ from rclpy.executors import ExternalShutdownException
 from amsagv.ams import Node, qos_cmd, qos_sensor, qos_event, qos_actions
 from geometry_msgs.msg import Twist
 from amsagv_msgs.msg import LineStamped, TagStamped, TagsStamped, ActionsStamped
-from math import pi, sin, cos, isnan, radians, degrees
+from math import sin, cos, radians, degrees, copysign
 from amsagv.world import MTAG
 
 # Tags with an NFC chip (1-20). Virtual tags (101+) have no chip and are reached by distance.
@@ -65,6 +65,7 @@ def main():
     seg_start = 0.0  # fd at the tag where the current action started
     last_side = 0    # Side where the line was seen last: +1 left, -1 right, 0 middle (for the search)
     lost_steps = 0   # Sensor messages since the line was lost (50 Hz)
+    crept = 0.0      # Distance driven while searching for the lost line, m
 
 
 
@@ -110,7 +111,7 @@ def main():
 
     # Handle line sensor
     def handle_line(msg):
-        nonlocal e_prev, was_lost, fd, cross_start, last_side, lost_steps
+        nonlocal e_prev, was_lost, fd, cross_start, last_side, lost_steps, crept
 
         fd = msg.line.distance
         gamma = msg.line.heading # Front-cart angle w.r.t. the body (+ = left)
@@ -142,6 +143,7 @@ def main():
                 pos = centre
             e = param_sign * (pos - MID) / MID      # [-1, 1], + = line on the left
             lost_steps = 0
+            crept = 0.0
             last_side = 1 if e > 0.05 else (-1 if e < -0.05 else 0)
         elif state == CROSSING:
             # Whole sensor on tape: drive straight across, for at most cross_dist
@@ -156,17 +158,22 @@ def main():
             cross_start = None
 
         if e is None and state == NO_LINE and not v_stop and last_side != 0 and \
-                lost_steps < param_search_time * 50.0:
-            # Line lost in a tight curve: it left the sensor on the inside of the curve. Turn the cart
-            # on the spot (v = 0) towards the side where the line was seen last, until the sensor finds
-            # it again; give up after search_time or at the cart-angle limit gamma_search.
+                lost_steps < param_search_time * 50.0 and crept < param_search_dist:
+            # Line lost in a tight curve: it left the sensor on the inside of the curve. First turn
+            # the cart on the spot (v = 0) towards the side where the line was seen last. The sensor is
+            # only 2 cm in front of the swivel joint, so that moves it little: once the cart is at the
+            # angle limit, creep forward on the tightest arc (cart angle held) until the line is found.
+            # Give up after search_time or search_dist of creeping.
             lost_steps += 1
-            v, w = 0.0, last_side * param_w_search
-            status = f'line lost -> searching {"left" if last_side > 0 else "right"} {lost_steps / 50.0:.2f} s'
-            if abs(gamma) > param_gamma_search and w * gamma > 0.0:
-                w = 0.0
-                lost_steps = int(param_search_time * 50.0) # no more searching -> stop below next time
-                status = f'line lost, cart at {degrees(param_gamma_search):.0f}° -> stop'
+            side = 'left' if last_side > 0 else 'right'
+            if abs(gamma) < param_gamma_max or last_side * gamma < 0.0:
+                v, w = 0.0, last_side * param_w_search
+                status = f'line lost -> turning the cart {side} {lost_steps / 50.0:.2f} s'
+            else:
+                v = param_search_v
+                w = v * sin(gamma) / param_d - param_kg * (gamma - copysign(param_gamma_max, gamma))
+                crept += v / 50.0
+                status = f'line lost -> creeping {side} on the tightest arc {100 * crept:.0f} cm'
             was_lost = True
         elif e is None or v_stop:
             # Off the line (or stop action): stop
@@ -183,9 +190,11 @@ def main():
             de = (e - e_prev) * 50.0 # Sensor messages come at 50 Hz
             w = param_kp * e + param_kd * de
             w = max(-param_w_max, min(param_w_max, w))
-            # Slow down when the line is far from the centre (sharp turn), but keep moving
-            # forward, otherwise the cart only spins in place
-            v = param_v * max(0.5, 1.0 - abs(e))
+            # Slow down in sharp curves (line far from the centre, or cart turned far), but keep
+            # moving forward, otherwise the cart only spins in place. In the tightest curves of the
+            # track (radius 7.5 cm, needs a 60 deg cart angle) the cart must turn ~1.3 rad/s at 0.1 m/s,
+            # which the P controller only reaches with the line at the edge of the sensor -> slower.
+            v = param_v * max(param_v_min, 1.0 - abs(e)) * max(param_v_min, cos(gamma))
 
             # Cart-angle limit: never turn the cart further than gamma_max, otherwise it
             # folds and the robot drives backwards
@@ -193,7 +202,11 @@ def main():
                 v, w = 0.0, 0.0
                 status = f'CART FOLDED (|gamma|>{degrees(param_gamma_stop):.0f}) -> stop, straighten it'
             elif abs(gamma) > param_gamma_max and w * gamma > 0.0:
-                w = 0.0
+                # At the cart-angle limit: hold the angle (the body follows the cart around the
+                # tightest arc). Before, w = 0 here: then the body caught up and the cart angle got
+                # SMALLER, i.e. the robot turned less exactly where it had to turn most.
+                #   d(gamma)/dt = w - v*sin(gamma)/D  ->  w = v*sin(gamma)/D - kg*(excess)
+                w = v * sin(gamma) / param_d - param_kg * (gamma - copysign(param_gamma_max, gamma))
                 status += ', gamma limit'
             e_prev = e
 
@@ -272,15 +285,23 @@ def main():
         param_v = node.declare_parameter('v', 0.10).value             # Forward velocity, m/s (0 = steering-only test; 0.15 is about the max for the tight curves)
         param_kp = node.declare_parameter('kp', 1.5).value            # Proportional gain
         param_kd = node.declare_parameter('kd', 0.0).value            # Derivative gain
-        param_w_max = node.declare_parameter('w_max', 1.5).value      # Max angular velocity, rad/s
+        param_w_max = node.declare_parameter('w_max', 2.0).value      # Max angular velocity, rad/s
         param_sign = node.declare_parameter('sign', 1.0).value        # Set to -1.0 if it steers away from the line
-        param_gamma_max = radians(node.declare_parameter('gamma_max', 60.0).value)   # Cart-angle limit, deg
+        # Cart-angle limit, deg. 80: the track's 7.5 cm curves need ~60 deg plus margin (simulation
+        # of that curve with the sensor geometry: 60 -> stops in the curve like the robot, 80 -> passes)
+        param_gamma_max = radians(node.declare_parameter('gamma_max', 80.0).value)
         param_gamma_stop = radians(node.declare_parameter('gamma_stop', 100.0).value) # Stop if the cart is folded, deg
-        # Line lost (tight U-turn): turn the cart towards the side where it was seen last, at w_search,
-        # for at most search_time, and not beyond the cart angle gamma_search (0 = no search: stop)
-        param_search_time = node.declare_parameter('search_time', 1.5).value             # s
-        param_w_search = node.declare_parameter('w_search', 1.0).value                    # rad/s
-        param_gamma_search = radians(node.declare_parameter('gamma_search', 80.0).value)  # deg
+        # Line lost (tight curve): turn the cart towards the side where it was seen last (w_search),
+        # then creep at search_v on the tightest arc; give up after search_time or search_dist
+        param_search_time = node.declare_parameter('search_time', 3.0).value             # s (0 = no search)
+        param_w_search = node.declare_parameter('w_search', 1.0).value                   # rad/s
+        param_search_v = node.declare_parameter('search_v', 0.02).value                  # m/s
+        param_search_dist = node.declare_parameter('search_dist', 0.10).value            # m
+        # Slowest speed in sharp curves, as a fraction of v
+        param_v_min = node.declare_parameter('v_min', 0.3).value
+        # Hold the cart angle at the limit: rear axle -> swivel joint (as in agv.py), gain 1/s
+        param_d = node.declare_parameter('joint_dist', 0.1207).value
+        param_kg = node.declare_parameter('kg', 3.0).value
         # Which part of the line to follow: center, left (takes left branches) or right
         param_mode = node.declare_parameter('mode', 'center').value
         # Half of the tape width, in sensor spacings (measured: edges at 2.47 and 5.38 -> 1.45)

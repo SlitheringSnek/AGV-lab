@@ -609,3 +609,34 @@ was seen last (1 rad/s, max 1.5 s, max cart angle 80°), then continue. Normal f
 1. Restart `localisation_gps` and `control_line` (new code), repeat the cover test and a U-turn.
 2. Re-check point/pose/points (tab 2) and Task 3 (tab 3) with the panel before the presentation.
 
+## 2026-12-22: point/pose re-test, pose and tight-curve fixes, defence checklist
+
+### 1. Point / pose with the panel (camera recordings in `recordings/`, not in git)
+- Point x 0.5 y 0.2: joint 37.2 cm forward / 19.8 cm left by the camera (expected 38 / 20). ✔
+- "Pose did a 360": **Restart (odom = 0) was not pressed** between runs, so the goals were measured
+  from the first start (run 2 started where run 1 ended, run 3 already stood on its goal → loop).
+  The controller did what it was told. Rule: Restart before every point/pose run.
+- Pose x 0.5 y 0 φ 180 (old method): position 2 cm, but body 20° and cart 64° off. Cause: after the
+  U-turn at the intermediate point the robot is ~25 cm to the side and aimed at the goal POINT, so it
+  arrived at an angle. **Fix:** last stretch follows the line through the goal (aim 10 cm ahead on it),
+  intermediate distance r = 0.4–0.7 m growing with the turn. Simulation of the node: 180° → 2°,
+  90° → 1–3°. Robot: 90° good (needs more room); 180° 1.4 cm, 6.5° by the camera, of which ~4° is
+  odometry drift in the tight U-turn.
+
+### 2. Tight curve above tag 111 (mode left, towards tag 2): still stopped
+Recording: cart went to 80° and stayed, line not found. Map (`meshes/ground.png`, 1 mm/px): that curve
+has a **7.5 cm radius**; following it needs a cart angle of ~60° = exactly the old limit. Two problems:
+at the limit `ω = 0` let the body catch up and the cart angle shrink (turns less where it must turn
+most), and at 0.1 m/s the needed cart rate (1.3 rad/s) needs the line at the sensor edge. The 15 Dec
+search (turn the cart on the spot) moves the sensor very little: it is only 2 cm in front of the
+joint (`vaje-pdf/magv.pdf`: 7 sensors over 30.4 mm, 19.7 mm in front of the joint).
+**Fix** (simulated with the sensor geometry, then the real `control_line` node against a fake robot on
+that curve): limit 80° and HOLD the angle at the limit, slow down with `cos γ`, w_max 2 rad/s, line
+lost → turn the cart, then creep 2 cm/s on the tightest arc. Old: stops in the curve with the cart at
+82° (as the robot); new: passes 36/36 variations, also a 6.5 cm curve, cart ≤ 85°. Straight driving
+unchanged. **Not yet tested on the robot.**
+
+### 3. `docs/DEFENSE.md`
+Per lab requirement: what the PDF asked, code, how to show it with the panel, expected numbers, what to
+say, status. Suggested 15-minute demo order.
+

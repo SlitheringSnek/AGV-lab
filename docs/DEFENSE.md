@@ -74,10 +74,12 @@ straight ≤ 6 cm.
 **Explain:** 7 brightness sensors. Threshold = (min + max)/2 → centroid of the bright sensors (centre
 mode) or the outer left/right edge minus half the tape width (left/right mode → at a split the edge
 belongs to one branch, so the robot takes that branch). Error `e ∈ [−1, 1]` → `ω = kp·e`, speed
-`v = v0·max(0.5, 1 − |e|)` (slower in sharp curves). Safety: cart > 60° → no further turning,
-> 100° → stop. Line lost → turn the cart towards where the line was last seen, max 1.5 s / 80°.
+`v = v0·max(0.5, 1 − |e|)` (slower in sharp curves). Tight curves (7.5 cm radius need a ~60° cart angle): the cart may turn up
+to 80° and the angle is held there so the body follows around the tightest arc; line lost → turn the
+cart towards where the line was last seen, then creep forward slowly until it is found. > 100° → stop.
 
-**Status:** ✔ robot (17 Nov, 15 Dec). ☐ **U-turn search (15 Dec) not yet tested on the robot.**
+**Status:** ✔ robot (17 Nov, 15 Dec). ☐ **Tight curves (22 Dec: hold at 80°, creep search) only tested
+in simulation** (the 15 Dec version still stopped in the curve above tag 111 on the robot).
 
 ---
 
@@ -108,8 +110,9 @@ the spot, so it must arrive already pointing the right way.
 **Q:** *Why the detour for x 0.5, y 0, φ 90?* It must arrive moving left at a point straight ahead,
 so it comes in from the right side. *Why does it stop 2 cm early?* Tolerance `tol` = 2 cm.
 
-**Status:** ✔ point / points on the robot (17 Nov, 22 Dec). ☐ **Pose with the new final approach
-(22 Dec) only tested in simulation** (180°: 2° instead of 20–29°; 90°: 1–3°).
+**Status:** ✔ robot, 22 Dec with the new final approach: 90° good (needs more room), 180° 1.4 cm and
+6.5° (camera; before 20°). Of the 6.5°, ~4° is odometry drift in the tight U-turn (cart at 75°), the
+controller itself ends 2° off by odometry: without GPS the robot cannot know its heading better.
 
 ---
 
@@ -200,7 +203,6 @@ recorded data (replay), not live.**
 
 ## Still to test before the defence
 
-- ☐ Pose with the new final approach (90° and 180°).
-- ☐ U-turn line search.
+- ☐ Tight curves / U-turn with **Follow the line** (22 Dec version).
 - ☐ EKF with the marker covered (live).
 - ☐ Task 3 once with the panel.

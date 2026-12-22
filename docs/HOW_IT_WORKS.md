@@ -42,14 +42,21 @@ Against the lab camera: < 3 cm error over 1.8 m of driving with curves.
    half the measured tape width); `right` → right edge + `half_width`. On a plain line all three are
    the middle of the tape (checked on logged data: ~1 mm). At a split the left/right edge belongs to
    one branch only, so the robot **takes that branch**.
-3. Error `e = (pos − 3)/3 ∈ [−1, 1]`, PD control `ω = kp·e + kd·ė` (kp = 1.5), limited to 1.5 rad/s;
-   speed `v = v0·max(0.5, 1 − |e|)` (slower in sharp turns, but never stopping).
-4. Safety: all bright (crossing) → straight for at most 6 cm; cart angle > 60° → no further turning,
-   > 100° → stop (the cart would fold and push the body backwards).
-5. Line lost (tight U-turn: the line leaves the sensor on the inside of the curve): stand still (v = 0)
-   and turn the cart towards the side where the line was seen last (`w_search` 1 rad/s), until the
-   sensor finds it again; give up and stop after 1.5 s or at a cart angle of 80°. (Added 2026-12-15;
-   before, the robot stopped for good when the line was lost.)
+3. Error `e = (pos − 3)/3 ∈ [−1, 1]`, PD control `ω = kp·e + kd·ė` (kp = 1.5), limited to 2 rad/s;
+   speed `v = v0·max(0.3, 1 − |e|)·max(0.3, cos γ)` (slower in sharp curves, but never stopping).
+4. Safety: all bright (crossing) → straight for at most 6 cm; cart angle > 100° → stop (the cart would
+   fold and push the body backwards).
+5. **Tight curves** (the track has 90° curves with a 7.5 cm radius; following one needs a cart angle of
+   ~60°, see the sensor geometry in `vaje-pdf/magv.pdf`: 7 sensors over 30 mm, 2 cm in front of the
+   swivel joint):
+   - cart-angle limit 80°; at the limit the angle is **held** (`ω = v·sin γ / D − kg·excess`, the body
+     follows the cart around the tightest arc). Before (limit 60°, `ω = 0` at the limit) the body caught
+     up, the cart angle got smaller and the robot turned less exactly where it had to turn most;
+   - line lost: turn the cart towards the side where the line was seen last, then creep forward
+     (2 cm/s) on the tightest arc until the sensor finds it again (max 3 s / 10 cm, then stop).
+   - Simulation of that curve with the sensor geometry (2026-12-22): old controller stops in the curve
+     with the cart at ~82° (like the robot: 80°), new one passes 36/36 variations (speed 0.10/0.15,
+     delay, sensor position ±5 mm, left/center/right), also a 6.5 cm curve.
 
 ## Task 2b: control to a point / pose (`control_point_odom.py`)
 
