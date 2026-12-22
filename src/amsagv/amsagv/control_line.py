@@ -251,6 +251,14 @@ def main():
             tag_reached(fd, 'NFC')
         elif tag in passed:
             pass   # a tag we already passed (e.g. the start tag read again when driving off)
+        elif tag in [a[1] for a in actions]:
+            # A later tag of the path (e.g. a new path arrived while driving, or a chip was not read):
+            # the robot is still on the planned path -> skip the actions before it and continue
+            while actions[0][1] != tag:
+                skipped = actions.pop(0)[1]
+                passed.append(skipped)
+                print(f'>>> tag {skipped} skipped (tag {tag} is further along the path)')
+            tag_reached(fd, 'NFC')
         else:
             print(f'!!! Unexpected tag {tag}, expected {actions[0][1]}: '
                   f'the robot is not on the planned path -> STOP')
