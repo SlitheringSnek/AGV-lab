@@ -7,6 +7,7 @@ Usage (always restart `agv` first, so the odom origin is the current robot pose)
   pose:    ros2 run amsagv control_point_odom --ros-args -p x_ref:=0.5 -p y_ref:=0.3 -p phi_ref:=90.0
   points:  ros2 run amsagv control_point_odom --ros-args -p points:="[0.42, 0.15, 0.72, -0.15]"
 Coordinates are for the swivel joint of the front cart, which starts at x = D = 0.121 m.
+Pose: needs room for the intermediate point, r = 0.4-0.7 m behind the goal (0.7 m for a 180 deg turn).
 Write all numbers as floats (0.0, not 0).
 '''
 import rclpy
@@ -16,7 +17,7 @@ from amsagv.ams import Node, qos_cmd, qos_sensor
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from amsagv.ams import msg_to_pose, wrap_to_pi
-from math import sin, cos, atan2, sqrt, degrees, radians, copysign
+from math import sin, cos, atan2, sqrt, degrees, radians, copysign, pi
 
 
 
@@ -39,17 +40,32 @@ def main():
         yc = y + param_d * sin(phi)
         theta = wrap_to_pi(phi + gamma)
 
-        # Distance and bearing error to the current target point
-        x_t, y_t, name = targets[i]
-        dx, dy = x_t - xc, y_t - yc
-        dist = sqrt(dx**2 + dy**2)
-        alpha = wrap_to_pi(atan2(dy, dx) - theta)
-        last = (i == len(targets) - 1)
+        # The targets are built at the first odometry message (the pose needs the start position)
+        if not targets:
+            build_targets(xc, yc)
 
-        # "Passed": target behind the cart while still close. Counts as reached, otherwise a
-        # few-mm overshoot makes the robot drive a full circle back (the cart can't turn the
-        # body on the spot).
-        passed = dist < param_capture and cos(alpha) < 0.0
+        x_t, y_t, name = targets[i]
+        last = (i == len(targets) - 1)
+        if last and pose_mode:
+            # Last stretch of a POSE: follow the straight line through the goal in the direction
+            # phi_ref (aim at a point `lookahead` ahead on that line), so the robot arrives ALONG the
+            # line, i.e. with the right heading. Aiming at the goal point itself made it arrive at
+            # an angle after a big turn (180 deg: body 20-30 deg off, cart 65-75 deg off).
+            ux, uy = cos(phi_ref), sin(phi_ref)
+            s_line = (xc - x_t) * ux + (yc - y_t) * uy          # < 0 before the goal
+            x_a, y_a = x_t + (s_line + param_lookahead) * ux, y_t + (s_line + param_lookahead) * uy
+            dist = max(0.0, -s_line)                             # distance to go along the line
+            alpha = wrap_to_pi(atan2(y_a - yc, x_a - xc) - theta)
+            passed = s_line >= -param_tol
+        else:
+            # Distance and bearing error to the current target point
+            dx, dy = x_t - xc, y_t - yc
+            dist = sqrt(dx**2 + dy**2)
+            alpha = wrap_to_pi(atan2(dy, dx) - theta)
+            # "Passed": target behind the cart while still close. Counts as reached, otherwise a
+            # few-mm overshoot makes the robot drive a full circle back (the cart can't turn the
+            # body on the spot).
+            passed = dist < param_capture and cos(alpha) < 0.0
 
         # Intermediate target reached -> switch to the next one without stopping
         if not last and not done and (dist < param_ip_tol or passed):
@@ -61,7 +77,7 @@ def main():
             # Goal reached -> stop and stay stopped
             vs, ws = 0.0, 0.0
             if not done:
-                print(f'Goal reached: x={xc:.3f} y={yc:.3f} (error {dist*100:.1f} cm)')
+                print(f'Goal reached: x={xc:.3f} y={yc:.3f} (error {100*sqrt((x_t - xc)**2 + (y_t - yc)**2):.1f} cm)')
                 if pose_mode:
                     print(f'  heading: body phi={degrees(phi):+.1f}°, cart th={degrees(theta):+.1f}°, '
                           f'reference {degrees(phi_ref):+.1f}° -> body error '
@@ -113,7 +129,14 @@ def main():
         # Intermediate point of the pose control: distance r behind the goal. r must be a few
         # times D: the body only lines up with the cart after driving straight for a while
         # (simulation: r=0.15 -> body error up to 52 deg, r=0.35 -> 11 deg).
-        param_r = node.declare_parameter('r', 0.30).value
+        # Bigger turns need more room to straighten out, so by default (r = -1) r grows with the turn
+        # the robot has to make at the goal: r_min for none, r_max for 180 deg (simulation, 180 deg
+        # pose: r 0.3 -> body 29 deg off, 0.5 -> 14, 0.7 -> 2; 90 deg: 0.55 -> 1-2 deg).
+        param_r = node.declare_parameter('r', -1.0).value
+        param_r_min = node.declare_parameter('r_min', 0.40).value
+        param_r_max = node.declare_parameter('r_max', 0.70).value
+        # Last stretch of a pose: aim at a point this far ahead on the line through the goal, m
+        param_lookahead = node.declare_parameter('lookahead', 0.10).value
         # Distance at which an intermediate target counts as reached
         param_ip_tol = node.declare_parameter('ip_tol', 0.04).value
         # Controller parameters
@@ -135,19 +158,29 @@ def main():
         # Build the list of targets
         pose_mode = abs(param_phi_ref) <= 360.0
         phi_ref = radians(param_phi_ref) if pose_mode else 0.0
-        if param_points:
-            pts = list(param_points)
-            if len(pts) % 2:
-                raise ValueError('points needs pairs: [x1, y1, x2, y2, ...]')
-            targets = [(pts[k], pts[k+1], f'P{k//2+1}') for k in range(0, len(pts), 2)]
-        else:
-            targets = [(param_x_ref, param_y_ref, 'goal')]
-        if pose_mode:
-            # Intermediate point r behind the last target, along the reference heading
-            x_g, y_g, _ = targets[-1]
-            targets.insert(len(targets) - 1, (x_g - param_r * cos(phi_ref), y_g - param_r * sin(phi_ref), 'ip'))
-        print('Targets: ' + ', '.join(f'{n}=({tx:.3f}, {ty:.3f})' for tx, ty, n in targets)
-              + (f', final heading {param_phi_ref:.0f}°' if pose_mode else ''))
+        if param_points and len(param_points) % 2:
+            raise ValueError('points needs pairs: [x1, y1, x2, y2, ...]')
+
+        def build_targets(xc0, yc0):
+            '''Target list, built at the first odometry message (xc0, yc0 = cart joint at the start).'''
+            if param_points:
+                pts = list(param_points)
+                targets.extend((pts[k], pts[k+1], f'P{k//2+1}') for k in range(0, len(pts), 2))
+            else:
+                targets.append((param_x_ref, param_y_ref, 'goal'))
+            r = param_r
+            if pose_mode:
+                # Intermediate point r behind the last target, along the reference heading.
+                # Turn needed at the goal: reference heading vs direction of arrival (from the previous
+                # target, or from the start position)
+                x_g, y_g, _ = targets[-1]
+                x_p, y_p = targets[-2][:2] if len(targets) > 1 else (xc0, yc0)
+                turn = abs(wrap_to_pi(phi_ref - atan2(y_g - y_p, x_g - x_p)))
+                if r < 0.0:
+                    r = param_r_min + (param_r_max - param_r_min) * turn / pi
+                targets.insert(len(targets) - 1, (x_g - r * cos(phi_ref), y_g - r * sin(phi_ref), 'ip'))
+            print('Targets: ' + ', '.join(f'{n}=({tx:.3f}, {ty:.3f})' for tx, ty, n in targets)
+                  + (f', final heading {param_phi_ref:.0f}° (intermediate point r = {r:.2f} m)' if pose_mode else ''))
 
         msg_cmd_vel = Twist()
 

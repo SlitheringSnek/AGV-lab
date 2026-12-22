@@ -58,9 +58,17 @@ Against the lab camera: < 3 cm error over 1.8 m of driving with curves.
 - Distance `d` and bearing error `α = atan2(Δy, Δx) − θ` to the target.
 - `ω_s = kw·α`, `v_s = min(kv·d·max(0, cos α), v_max)`: turn towards the target, drive only when
   roughly facing it.
-- **Pose** (point + heading): an intermediate point `r = 0.30 m` behind the goal along the wanted
-  heading; drive there, then straight to the goal (the body lines up behind the cart).
-  r must be a few times D (simulation: r = 0.15 → 52° body error, 0.35 → 11°).
+- **Pose** (point + heading): an intermediate point `r` behind the goal along the wanted heading
+  φ_ref; drive there, then along the line through the goal (the body lines up behind the cart).
+  - r grows with the turn needed at the goal: `r = 0.40 + 0.30·|Δ|/180°` (Δ = φ_ref − direction of
+    arrival), so 0.40 m for no turn, 0.55 m for 90°, 0.70 m for 180°. A big turn leaves the robot
+    ~25 cm to the side (cart limit 70° → turning circle), and it needs room to straighten out.
+  - Last stretch: aim at a point 10 cm **ahead on the line** through the goal (not at the goal point
+    itself), stop when the goal is reached along the line. So the robot arrives along the line, i.e.
+    with the right heading.
+  - Why (2026-12-22): with r = 0.30 and aiming at the goal point, a 180° pose ended with the body 20°
+    and the cart 64° off (robot + camera); simulation of the old method 29° / 75°, new method 2° / 0.5°
+    (90°: 1–3°).
 - **Sequence of points**: switch to the next point within 4 cm, without stopping.
 - "Passed" rule: goal behind the cart and closer than 5 cm counts as reached (no circling back).
 - Cart limit 70°: instead of turning further, creep forward and hold γ (`ω = v sin γ / D − kg·excess`).
