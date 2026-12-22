@@ -175,6 +175,15 @@ def main():
                 crept += v / 50.0
                 status = f'line lost -> creeping {side} on the tightest arc {100 * crept:.0f} cm'
             was_lost = True
+        elif e is None and state == NO_LINE and not v_stop and last_side != 0 and \
+                last_side * gamma > -param_gamma_max and lost_steps < (param_search_time + 4.0) * 50.0:
+            # Still not found (robot 22 Dec: the body had already turned, the line was now on the
+            # other side of the sensor): swing the cart back past straight to the other limit, so the
+            # sensor sweeps the whole area in front of the joint
+            lost_steps += 1
+            v, w = 0.0, -last_side * param_w_search
+            status = f'line lost -> swinging the cart back {degrees(gamma):.0f} deg'
+            was_lost = True
         elif e is None or v_stop:
             # Off the line (or stop action): stop
             v, w = 0.0, 0.0
@@ -194,7 +203,8 @@ def main():
             # moving forward, otherwise the cart only spins in place. In the tightest curves of the
             # track (radius 7.5 cm, needs a 60 deg cart angle) the cart must turn ~1.3 rad/s at 0.1 m/s,
             # which the P controller only reaches with the line at the edge of the sensor -> slower.
-            v = param_v * max(param_v_min, 1.0 - abs(e)) * max(param_v_min, cos(gamma))
+            # Not slower than v_floor: at ~1 cm/s the real motors hardly move (robot 22 Dec)
+            v = max(param_v_floor, param_v * (1.0 - abs(e)) * cos(gamma))
 
             # Cart-angle limit: never turn the cart further than gamma_max, otherwise it
             # folds and the robot drives backwards
@@ -295,10 +305,10 @@ def main():
         # then creep at search_v on the tightest arc; give up after search_time or search_dist
         param_search_time = node.declare_parameter('search_time', 3.0).value             # s (0 = no search)
         param_w_search = node.declare_parameter('w_search', 1.0).value                   # rad/s
-        param_search_v = node.declare_parameter('search_v', 0.02).value                  # m/s
+        param_search_v = node.declare_parameter('search_v', 0.03).value                  # m/s
         param_search_dist = node.declare_parameter('search_dist', 0.10).value            # m
-        # Slowest speed in sharp curves, as a fraction of v
-        param_v_min = node.declare_parameter('v_min', 0.3).value
+        # Slowest speed in sharp curves, m/s
+        param_v_floor = node.declare_parameter('v_floor', 0.03).value
         # Hold the cart angle at the limit: rear axle -> swivel joint (as in agv.py), gain 1/s
         param_d = node.declare_parameter('joint_dist', 0.1207).value
         param_kg = node.declare_parameter('kg', 3.0).value

@@ -174,6 +174,8 @@ def main():
                       f'{len(init_gps)} GPS points')
             return
 
+        if not param_use_gps:
+            return
         if not ekf.correct(zx, zy, param_gate):
             n_rejected += 1
             print(f'GPS point ({zx:.3f}, {zy:.3f}) rejected as an outlier ({n_rejected} so far)')
@@ -267,6 +269,8 @@ def main():
         param_phi_init = node.declare_parameter('phi_init', float('nan')).value
         param_phi_init = None if isnan(param_phi_init) else radians(param_phi_init)
         param_init_dist = node.declare_parameter('init_dist', 0.5).value
+        # false = odometry only (prediction only, no GPS corrections), to compare with the full EKF
+        param_use_gps = node.declare_parameter('use_gps', True).value
         # GPS points older than this (camera image time) are ignored (marker not visible), s
         param_gps_max_age = node.declare_parameter('gps_max_age', 0.5).value
 

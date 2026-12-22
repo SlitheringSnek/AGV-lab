@@ -196,6 +196,10 @@ class Panel(object):
         self.out = queue.Queue()
         self.ros = RosLink()
         self.last_h = None
+        # Every program's output is also saved: recordings/logs/<date>/<time>_<program>.log
+        self.log_dir = os.path.join(REC_DIR, 'logs', time.strftime('%Y-%m-%d'))
+        os.makedirs(self.log_dir, exist_ok=True)
+        self.log_files = {}
         root.title(f'AGV panel  ({"SIMULATION, local only" if SIM else ROBOT}, namespace {NS or "/"})')
 
         self.procs = {}
@@ -315,6 +319,8 @@ class Panel(object):
         ttk.Label(t, text='phi_init° (empty = find it after 0.5 m)').grid(row=0, column=0, sticky='w')
         self.phi_init = tk.StringVar(value='')
         ttk.Entry(t, textvariable=self.phi_init, width=6).grid(row=0, column=1, sticky='w')
+        self.use_gps = tk.BooleanVar(value=True)
+        ttk.Checkbutton(t, text='use GPS (off = odometry only)', variable=self.use_gps).grid(row=0, column=2, sticky='w')
         self._toggle(t, 'localisation', self.start_localisation).grid(row=1, column=0, columnspan=2, sticky='ew')
         ttk.Label(t, text='Order: start agv (or Restart) FIRST, then localisation_gps, then drive\n'
                           '(keys or "Follow the line"). Stops set_odom_frame (both move the odom frame).\n'
@@ -361,6 +367,18 @@ class Panel(object):
             text.delete('1.0', f'{n - MAX_LOG_LINES}.0')
         if at_end:
             text.see('end')
+
+    def save_line(self, key, line):
+        if line.startswith('$ '):   # a program (re)starts -> new log file
+            f = self.log_files.pop(key, None)
+            if f:
+                f.close()
+        f = self.log_files.get(key)
+        if f is None:
+            name = re.sub(r'[^\w-]', '_', self.procs[key].title if key in self.procs else key)
+            f = open(os.path.join(self.log_dir, f'{time.strftime("%H%M%S")}_{name}.log'), 'a', buffering=1)
+            self.log_files[key] = f
+        f.write(f'{time.time():.3f} {line}\n')
 
     def show(self, key):
         self.logs.select(self.tabs[key])
@@ -497,6 +515,11 @@ class Panel(object):
                 params.append(('phi_init', self.num(self.phi_init, 'phi_init')))
             except ValueError:
                 return
+        if not self.use_gps.get():
+            params.append(('use_gps', 'false'))
+            if not self.phi_init.get().strip():
+                messagebox.showinfo('AGV panel', 'Odometry only: the start pose is still taken from the GPS fit '
+                                    'after 0.5 m, then GPS is no longer used.')
         if self.ros.rates()['odom'] < 1.0:
             self.log('panel', 'Warning: no odometry arriving. Is agv running?')
         self.start_cmd('localisation', ros_run('localisation_gps', params))
@@ -581,6 +604,7 @@ class Panel(object):
                     if m:
                         self.last_h = int(m.group(1))
                 self.log(key, line)
+                self.save_line(key, line)
         except queue.Empty:
             pass
 
