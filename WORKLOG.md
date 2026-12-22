@@ -654,3 +654,11 @@ found again by the creep, the swing-back was not needed. Bag of the run: `record
 - The panel saves the output of every program to `recordings/logs/<date>/<time>_<program>.log`.
 - `localisation_gps` parameter `use_gps` (panel tab 4 checkbox): false = prediction only (odometry),
   to compare with the full EKF. Odometry only drifts (expected), the EKF stays on the robot.
+
+### 6. Task 3 with the panel
+First run stopped: the display was clicked again while driving (paths 19→119, 119→19, 19→119 within
+6 s); the controller restarted at "go to virtual tag 141" although the robot had already passed it,
+then read tag 20 → `Unexpected tag` → STOP. **Fix (608c147):** a tag that is further along the path
+skips the actions before it. Second run: goals 15, 8 and 12 in a row, all reached. Chips 18, 17, 16
+were read 2–8 cm after the 10 cm miss margin (map distance vs measured distance), so they show as
+"NFC missed"; the distance fallback handled it. **All four tasks now work on the robot.**

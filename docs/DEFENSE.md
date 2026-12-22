@@ -155,7 +155,15 @@ virtual tags (101+) by the travelled distance.
 **Q:** *A* vs Dijkstra?* Same result, A* expands fewer nodes because h steers it towards the goal.
 *Chip not read?* Assumed passed 10 cm after its planned position (goal: 25 % of the last distance).
 
-**Status:** ✔ robot (1 Dec). ☐ Re-run once with the panel.
+**Status:** ✔ robot (1 Dec). ✔ **Panel, 22 Dec (608c147): three goals in a row (→ 15 → 8 → 12), all
+reached.** Several chips (18, 17, 16) were read 2–8 cm after the 10 cm `tag_miss` margin, so the log
+shows `NFC tag X not detected, assuming it was passed` and the chip read a moment later is ignored;
+harmless (the fallback is exactly for this), but expect those lines. Don't click in the display while
+the robot drives: every click re-plans. (A later tag of the path is now accepted: it skips ahead.)
+
+*Why are chips "missed"?* The tag distances come from the map; the measured distance (front-cart
+encoder) along curves is a bit different, so the robot sometimes reaches the planned distance + 10 cm
+just before the chip. Then it continues by distance; the result is the same path.
 
 ---
 
@@ -221,4 +229,4 @@ only while following the line, corrections back on when uncovered.**
 
 - ✔ Tight curve / U-turn with **Follow the line** (22 Dec, c29e70e). ☐ Repeat a few times.
 - ✔ EKF with the marker covered (live, 22 Dec: 34 s cover while following the line).
-- ☐ Task 3 once with the panel.
+- ✔ Task 3 with the panel (22 Dec: 3 goals in a row).
