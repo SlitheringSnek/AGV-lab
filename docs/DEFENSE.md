@@ -203,8 +203,8 @@ The lab GPS repeats the last seen position while the marker is covered, with the
 *Why is the estimate smoother than the GPS?* Odometry is precise over short distances; GPS only
 corrects the slow drift.
 
-**Status:** ✔ robot (15 Dec: following the line, pick-up). ☐ **Cover fix (15 Dec) only tested on the
-recorded data (replay), not live.**
+**Status:** ✔ robot (15 Dec: following the line, pick-up). ✔ **Cover fix live (22 Dec): 34 s odometry
+only while following the line, corrections back on when uncovered.**
 
 ---
 
@@ -220,5 +220,5 @@ recorded data (replay), not live.**
 ## Still to test before the defence
 
 - ✔ Tight curve / U-turn with **Follow the line** (22 Dec, c29e70e). ☐ Repeat a few times.
-- ☐ EKF with the marker covered (live).
+- ✔ EKF with the marker covered (live, 22 Dec: 34 s cover while following the line).
 - ☐ Task 3 once with the panel.
